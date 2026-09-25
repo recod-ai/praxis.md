@@ -1886,7 +1886,10 @@ async function renderMembers() {
   membersList.innerHTML = "";
   const isAdmin = data.role === "admin";
   addMemberForm.hidden = !isAdmin;
-  if (isAdmin) loadMemberDirectory();
+  if (isAdmin) {
+    loadUserProfiles();
+    loadMemberDirectory();
+  }
 
   // both a project and a note base have a name/icon now (see kb.yml/
   // project.yml's own `name`/`icon`) — only the members list's shape
@@ -2274,16 +2277,26 @@ attachUserPicker(headerAssignedAdd, {
   },
 });
 
-// Everyone metroon allows, for picking someone to add as a new member (they
-// may not have a praxis.md account — or even be a member of anything —
-// yet, so this can't just be memberCandidates()).
-function directoryCandidates() {
-  return (memberDirectory || []).map((p) => ({
-    id: p.email,
-    primary: p.name || p.email,
-    secondary: p.name ? p.email : "",
-    avatarSeed: p.name || p.email,
-  }));
+// Who the "add member" field suggests: everyone praxis already knows (an
+// account is auto-created on first login, so that's most people), minus the
+// current members, then anyone metroon allows who hasn't logged in yet. No
+// email is shown or typed — for that last group it's kept only in
+// pendingMemberEmail so the server can link the account they'll get.
+function addMemberCandidates() {
+  const members = new Set(scopeConfig ? Object.keys(scopeConfig.members) : []);
+  const known = Object.keys(userProfiles).filter((u) => !members.has(u));
+  const knownNames = new Set(Object.keys(userProfiles).map((u) => displayNameFor(u).toLowerCase()));
+  const out = known.map((u) => {
+    const name = displayNameFor(u);
+    return { id: u, primary: name, secondary: name !== u ? u : "", avatarSeed: u };
+  });
+  for (const p of memberDirectory || []) {
+    const username = suggestUsernameFromEmail(p.email);
+    if (!username || userProfiles[username] || members.has(username)) continue;
+    if (p.name && knownNames.has(p.name.toLowerCase())) continue;
+    out.push({ id: username, primary: p.name || username, secondary: p.name ? username : "", avatarSeed: p.name || username, email: p.email });
+  }
+  return out;
 }
 
 // --- a small reusable dialog wrapper around attachUserPicker, for the
@@ -2344,27 +2357,28 @@ function pickUser({ title, getCandidates }) {
   });
 }
 
-document.getElementById("add-member-email").addEventListener("focus", () => {
-  // re-ask when the list came back empty; the picker re-renders on the next keystroke
+let pendingMemberEmail = null;
+const addMemberInput = document.getElementById("add-member-input");
+addMemberInput.addEventListener("focus", () => {
   if (!(memberDirectory && memberDirectory.length)) loadMemberDirectory();
 });
-attachUserPicker(document.getElementById("add-member-email"), {
-  getCandidates: directoryCandidates,
+// typing after a pick makes it a plain username again
+addMemberInput.addEventListener("input", () => { pendingMemberEmail = null; });
+attachUserPicker(addMemberInput, {
+  getCandidates: addMemberCandidates,
+  maxResults: 50, // the whole list scrolls; typing narrows it
   onSelect: (candidate) => {
-    const emailInput = document.getElementById("add-member-email");
-    const usernameInput = document.getElementById("add-member-input");
-    emailInput.value = candidate.id;
-    if (!usernameInput.value.trim()) usernameInput.value = suggestUsernameFromEmail(candidate.id);
+    addMemberInput.value = candidate.id;
+    pendingMemberEmail = candidate.email || null;
   },
 });
 
 addMemberForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const input = document.getElementById("add-member-input");
-  const emailInput = document.getElementById("add-member-email");
   const roleSelect = document.getElementById("add-member-role");
   const username = input.value.trim();
-  const email = emailInput.value.trim();
+  const email = pendingMemberEmail;
   if (!username || !scope) return;
   const res = await fetch(scopeMembersUrl(), {
     method: "POST",
@@ -2373,7 +2387,7 @@ addMemberForm.addEventListener("submit", async (e) => {
   });
   if (res.ok) {
     input.value = "";
-    emailInput.value = "";
+    pendingMemberEmail = null;
     renderMembers();
   } else {
     alert((await res.json()).detail || "Could not add member.");
