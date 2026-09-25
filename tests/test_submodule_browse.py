@@ -147,15 +147,38 @@ def test_editing_a_note_commits_it_to_the_repository_as_the_editor(tmp_path, mon
         assert client.put(f"/api/projects/{slug}/submodule-file", json={"path": "repo/README.md", "content": "third", "base": new_version}).status_code == 200
 
 
-def test_edit_is_refused_when_the_file_changed_on_the_repository_meanwhile(tmp_path, monkeypatch):
+def test_concurrent_edits_to_different_lines_are_merged(tmp_path, monkeypatch):
+    client, slug, bare = _setup(tmp_path, monkeypatch)
+    _push_file(bare, tmp_path, "notes.md", "one\ntwo\nthree\n")
+    with client:
+        _text, version = _open_md(client, slug, "repo/notes.md")
+        _push_file(bare, tmp_path, "notes.md", "ONE\ntwo\nthree\n")            # someone else, top line
+        res = client.put(f"/api/projects/{slug}/submodule-file", json={"path": "repo/notes.md", "content": "one\ntwo\nTHREE\n", "base": version})
+        assert res.status_code == 200 and res.json()["merged"] is True
+        assert res.json()["body"] == "ONE\ntwo\nTHREE\n"
+        assert _head_of(bare) == "owen|Merge concurrent edits to notes.md"
+        assert _open_md(client, slug, "repo/notes.md")[0] == "ONE\ntwo\nTHREE\n"
+
+
+def test_overlapping_edits_come_back_as_a_conflict_with_markers_and_push_nothing(tmp_path, monkeypatch):
     client, slug, bare = _setup(tmp_path, monkeypatch)
     with client:
         _text, version = _open_md(client, slug, "repo/README.md")
         _push_file(bare, tmp_path, "README.md", "someone else's edit")
         res = client.put(f"/api/projects/{slug}/submodule-file", json={"path": "repo/README.md", "content": "mine", "base": version})
         assert res.status_code == 409
-        assert _head_of(bare).endswith("add README.md")            # nothing of ours was pushed
-        assert _open_md(client, slug, "repo/README.md")[0] == "someone else's edit"
+        detail = res.json()["detail"]
+        assert detail["conflict"] is True and "<<<<<<<" in detail["merged_body"] and "someone else's edit" in detail["merged_body"] and "mine" in detail["merged_body"]
+        assert detail["version"] == _open_md(client, slug, "repo/README.md")[1]     # the version to save against next
+        assert _head_of(bare).endswith("add README.md")                             # nothing of ours was pushed
+
+
+def test_a_base_version_that_is_gone_asks_for_a_reload(tmp_path, monkeypatch):
+    client, slug, bare = _setup(tmp_path, monkeypatch)
+    with client:
+        _open_md(client, slug, "repo/README.md")
+        res = client.put(f"/api/projects/{slug}/submodule-file", json={"path": "repo/README.md", "content": "x", "base": "0" * 40})
+        assert res.status_code == 409 and "reload" in res.json()["detail"]["reason"]
 
 
 def test_rejected_push_leaves_no_local_commit_behind(tmp_path, monkeypatch):
@@ -179,3 +202,69 @@ def test_only_existing_markdown_notes_can_be_edited(tmp_path, monkeypatch):
         for path in ("repo/fig.png", "repo/new.md", "repo/../../x.md", "plain/a.md"):
             res = client.put(f"/api/projects/{slug}/submodule-file", json={"path": path, "content": "x", "base": "0"})
             assert res.status_code == 404, path
+
+
+def _entries(client, slug, folder="repo"):
+    return client.get(f"/api/projects/{slug}/submodule-files", params={"folder": folder}).json()["entries"]
+
+
+def test_create_note_and_folder_upload_move_and_delete_are_commits_on_the_repository(tmp_path, monkeypatch):
+    client, slug, bare = _setup(tmp_path, monkeypatch)
+    base = f"/api/projects/{slug}/submodule-entries"
+    with client:
+        assert client.post(base, json={"path": "repo/ideas.md", "kind": "note", "content": "# Ideas\n"}).status_code == 200
+        assert _head_of(bare) == "owen|Add ideas.md"
+        assert client.post(base, json={"path": "repo/ideas.md", "kind": "note"}).status_code == 400                 # already exists
+        assert client.post(base, json={"path": "repo/notes.txt", "kind": "note"}).status_code == 400               # not .md
+
+        assert client.post(base, json={"path": "repo/papers", "kind": "folder"}).status_code == 200
+        assert ("dir", "papers") in [(e["kind"], e["name"]) for e in _entries(client, slug)]   # shown though empty (.gitkeep)
+
+        up = client.post(f"/api/projects/{slug}/submodule-upload", data={"folder": "repo/papers"}, files={"file": ("a b.pdf", b"%PDF-1.4", "application/pdf")})
+        assert up.status_code == 200 and up.json()["name"] == "a b.pdf"
+        again = client.post(f"/api/projects/{slug}/submodule-upload", data={"folder": "repo/papers"}, files={"file": ("a b.pdf", b"%PDF-1.4", "application/pdf")})
+        assert again.json()["name"] == "a b-1.pdf"
+        assert client.post(f"/api/projects/{slug}/submodule-upload", data={"folder": "repo"}, files={"file": ("run.sh", b"x", "text/plain")}).status_code == 400
+
+        # rename, and move into a folder
+        assert client.post(f"{base}/move", json={"path": "repo/ideas.md", "to": "repo/thoughts.md"}).status_code == 200
+        assert client.post(f"{base}/move", json={"path": "repo/thoughts.md", "to": "repo/papers/thoughts.md"}).status_code == 200
+        assert [e["name"] for e in _entries(client, slug, "repo/papers")] == ["a b-1.pdf", "a b.pdf", "thoughts.md"]
+        assert client.post(f"{base}/move", json={"path": "repo/papers/thoughts.md", "to": "repo/papers/thoughts.txt"}).status_code == 400   # extension kept
+        assert client.post(f"{base}/move", json={"path": "repo/papers", "to": "repo/papers/inner"}).status_code == 400                   # not into itself
+
+        # delete a file, then the folder
+        assert client.delete(base, params={"path": "repo/papers/a b.pdf"}).status_code == 200
+        assert client.delete(base, params={"path": "repo/papers"}).status_code == 200
+        assert "papers" not in [e["name"] for e in _entries(client, slug)]
+
+
+def test_deleting_a_folder_that_holds_files_praxis_hides_is_refused(tmp_path, monkeypatch):
+    client, slug, bare = _setup(tmp_path, monkeypatch)
+    _push_file(bare, tmp_path, "proj/notes.md", "n")
+    _push_file(bare, tmp_path, "proj/main.py", "print(1)")
+    with client:
+        _open_md(client, slug, "repo/README.md")
+        res = client.delete(f"/api/projects/{slug}/submodule-entries", params={"path": "repo/proj"})
+        assert res.status_code == 400 and "main.py" in res.json()["detail"]
+        assert "proj" in [e["name"] for e in _entries(client, slug)]
+
+
+def test_listing_says_who_last_changed_each_entry(tmp_path, monkeypatch):
+    client, slug, bare = _setup(tmp_path, monkeypatch)
+    with client:
+        client.post(f"/api/projects/{slug}/submodule-entries", json={"path": "repo/mine.md", "kind": "note", "content": "x"})
+        by_name = {e["name"]: e for e in _entries(client, slug)}
+        assert by_name["mine.md"]["author"] == "owen" and by_name["mine.md"]["modified"]
+        assert by_name["README.md"]["author"] == "t"      # pushed straight to the repo by someone else
+
+
+def test_workspace_routes_refuse_to_write_inside_a_submodule_folder(tmp_path, monkeypatch):
+    client, slug, _ = _setup(tmp_path, monkeypatch)
+    with client:
+        item = client.post(f"/api/projects/{slug}/items", json={"type": "knowledge", "title": "Loose"}).json()["id"]
+        assert client.post(f"/api/projects/{slug}/items", json={"type": "knowledge", "title": "In", "folder": "repo"}).status_code == 400
+        assert client.post(f"/api/projects/{slug}/folders", json={"path": "repo/sub"}).status_code == 400
+        assert client.put(f"/api/projects/{slug}/items/{item}/folder", json={"folder": "repo"}).status_code == 400
+        res = client.post(f"/api/projects/{slug}/attachments", data={"folder": "repo"}, files={"file": ("a.pdf", b"%PDF", "application/pdf")})
+        assert res.status_code == 400

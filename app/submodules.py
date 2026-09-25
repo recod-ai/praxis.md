@@ -256,59 +256,221 @@ def sync_collaborators(repo_name: str, member_roles: dict[str, str], get_email) 
         print(f"submodules: collaborator sync failed for {repo_name}: {err}")
 
 
-def content_version(data: bytes) -> str:
-    """What a file's edit is based on — the editor sends it back with the
-    save, and a save is refused if the file has since changed."""
-    return hashlib.sha256(data).hexdigest()
+# What a submodule folder shows inside praxis.md: notes, PDFs and images.
+# Anything else in the repo (code, data, …) is hidden here, never deleted.
+VIEWABLE = {
+    ".md": "md", ".markdown": "md", ".pdf": "pdf",
+    ".png": "image", ".jpg": "image", ".jpeg": "image", ".gif": "image", ".webp": "image", ".svg": "image",
+}
+KEEP_FILE = ".gitkeep"  # git can't hold an empty directory — a new folder gets this
+
+
+def file_kind(name: str) -> str | None:
+    return VIEWABLE.get(Path(name).suffix.lower())
+
+
+def shows_in_praxis(directory: Path) -> bool:
+    """Whether a directory is listed: it holds something praxis.md shows, or it
+    was made empty on purpose (a .gitkeep) — a `src/` of code alone isn't."""
+    for dirpath, dirnames, filenames in os.walk(directory):
+        dirnames[:] = [d for d in dirnames if d != ".git" and not (Path(dirpath) / d).is_symlink()]
+        if any((file_kind(f) or f == KEEP_FILE) and not (Path(dirpath) / f).is_symlink() for f in filenames):
+            return True
+    return False
+
+
+def blob_version(data: bytes) -> str:
+    """git's own blob id for these bytes — the version an edit is based on, so
+    the text that version stood for can be pulled back out of the repo to merge."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+class SubmoduleInvalid(SubmoduleError):
+    """The request itself can't be done (name taken, bad path, a folder with files praxis.md doesn't show) — the caller's to fix, unlike a Forgejo failure."""
 
 
 class SubmoduleConflict(SubmoduleError):
-    """The file (or the branch) changed on Forgejo since the editor loaded it."""
+    """Something changed on Forgejo under the caller. `payload` is what the API
+    hands back (same shape as a conflicting note save: conflict/reason/version/…)."""
+
+    def __init__(self, message: str, payload: dict | None = None):
+        super().__init__(message)
+        self.payload = payload or {"conflict": True, "reason": message}
 
 
-def commit_file(checkout: Path, repo_name: str, relpath: str, text: str, base_version: str, author: str) -> str:
-    """Saves one edited file as a commit on the repo's default branch, on
-    Forgejo. Brings the checkout up to date first and refuses (SubmoduleConflict)
-    if the file is no longer what the editor started from — nobody's push is
-    silently overwritten, and there is never a force-push (the branch is
-    protected against it anyway). Returns the file's new version. If the push
-    is rejected the local commit is undone, so the checkout still mirrors Forgejo."""
+def _scrub(err) -> str:
+    detail = (getattr(err, "stderr", b"") or b"").decode("utf-8", "replace")
+    return (detail.replace(ADMIN_PASSWORD, "***") if ADMIN_PASSWORD else detail).strip() or err.__class__.__name__
+
+
+def commit_changes(checkout: Path, repo_name: str, message, author: str, mutate):
+    """The one way anything is written to a submodule's repo: bring the checkout
+    up to date with Forgejo, let `mutate(checkout)` change files (it may raise
+    SubmoduleError/SubmoduleConflict — then nothing is kept), commit as `author`,
+    push to the default branch. Never a force-push (the branch is protected
+    anyway). A rejected push is undone locally, so the checkout only ever holds
+    what's on Forgejo. `message` is a string or a callable(result). Returns
+    whatever `mutate` returned."""
     branch = sync_checkout(checkout, repo_name, force=True)  # SubmoduleError if Forgejo can't be reached
-    target = checkout / relpath
-    current = target.read_bytes() if target.is_file() else None
-    if current is None or content_version(current) != base_version:
-        raise SubmoduleConflict("This file was changed on the repository since you opened it — close it and open it again.")
-    data = text.encode("utf-8")
-    if data == current:
-        return base_version
-    target.write_bytes(data)
-    who = {
+    env = {
+        **os.environ, "GIT_TERMINAL_PROMPT": "0",
         "GIT_AUTHOR_NAME": author, "GIT_AUTHOR_EMAIL": f"{author}@praxis.local",
         "GIT_COMMITTER_NAME": author, "GIT_COMMITTER_EMAIL": f"{author}@praxis.local",
     }
-    env = {**os.environ, **who, "GIT_TERMINAL_PROMPT": "0"}
     url = forgejo.authenticated_clone_url(ARCHEION_URL, SUBMODULES_ORG, repo_name, ADMIN_USERNAME, ADMIN_PASSWORD)
 
-    def git(*args, timeout=30):
-        return subprocess.run(["git", "-C", str(checkout), *args], check=True, capture_output=True, timeout=timeout, env=env)
+    def git(*args, check=True):
+        return subprocess.run(["git", "-C", str(checkout), *args], check=check, capture_output=True, timeout=30, env=env)
 
-    def scrub(err) -> str:
-        detail = (getattr(err, "stderr", b"") or b"").decode("utf-8", "replace")
-        return detail.replace(ADMIN_PASSWORD, "***").strip() or err.__class__.__name__
+    def restore(to="HEAD"):
+        subprocess.run(["git", "-C", str(checkout), "reset", "--hard", "--quiet", to], capture_output=True, env=env)
+        subprocess.run(["git", "-C", str(checkout), "clean", "-fdq"], capture_output=True, env=env)
 
     try:
-        git("add", "--", relpath)
-        git("commit", "--quiet", "-m", f"Edit {relpath}")
+        result = mutate(checkout)
+        git("add", "-A")
+        if git("diff", "--cached", "--quiet", check=False).returncode == 0:
+            return result  # nothing actually changed
+        git("commit", "--quiet", "-m", message(result) if callable(message) else message)
+    except SubmoduleError:
+        restore()
+        raise
     except (subprocess.SubprocessError, OSError) as err:
-        subprocess.run(["git", "-C", str(checkout), "reset", "--hard", "--quiet", "HEAD"], capture_output=True)
-        raise SubmoduleError(f"Could not save to the repository: {scrub(err)}") from err
+        restore()
+        raise SubmoduleError(f"Could not save to the repository: {_scrub(err)}") from err
     try:
         git("push", "--quiet", url, f"HEAD:refs/heads/{branch}")
     except (subprocess.SubprocessError, OSError) as err:
-        # not on Forgejo, so not here either — the checkout goes back to mirroring it
-        subprocess.run(["git", "-C", str(checkout), "reset", "--hard", "--quiet", "HEAD~1"], capture_output=True)
+        restore("HEAD~1")
         if isinstance(err, subprocess.CalledProcessError):
-            raise SubmoduleConflict(f"The repository didn't accept the change: {scrub(err)}") from err
-        raise SubmoduleError(f"Could not save to the repository: {scrub(err)}") from err
+            raise SubmoduleConflict(f"The repository didn't accept the change: {_scrub(err)}") from err
+        raise SubmoduleError(f"Could not save to the repository: {_scrub(err)}") from err
     _last_sync.pop(repo_name, None)
-    return content_version(data)
+    return result
+
+
+def _blob_text(checkout: Path, sha: str) -> str | None:
+    if not sha or not all(c in "0123456789abcdef" for c in sha.lower()):
+        return None
+    out = subprocess.run(["git", "-C", str(checkout), "cat-file", "blob", sha], capture_output=True)
+    return out.stdout.decode("utf-8", "replace") if out.returncode == 0 else None
+
+
+def save_note(checkout: Path, repo_name: str, relpath: str, text: str, base_version: str, author: str) -> dict:
+    """An edit of an existing note, merged like a normal note's: if the file
+    changed on Forgejo since `base_version`, the two edits are merged (three-way,
+    from the repo's own history); overlapping lines raise SubmoduleConflict whose
+    payload carries the text with conflict markers to resolve by hand."""
+    from . import git_store  # not at import time: git_store is heavier than this module needs on its own
+
+    def mutate(co: Path) -> dict:
+        target = co / relpath
+        if not target.is_file():
+            raise SubmoduleConflict("This note no longer exists on the repository.")
+        current = target.read_bytes()
+        current_version = blob_version(current)
+        new_text, merged = text, False
+        if base_version != current_version:
+            base = _blob_text(co, base_version)
+            if base is None:
+                raise SubmoduleConflict("Someone else changed this note and the version you started from is gone — reload to see the latest.", {
+                    "conflict": True,
+                    "reason": "Someone else changed this note and the version you started from is gone — reload to see the latest.",
+                    "current_body": current.decode("utf-8", "replace"), "version": current_version,
+                })
+            merged_text, had_conflicts = git_store.merge_body(base, current.decode("utf-8", "replace"), text)
+            if had_conflicts:
+                reason = "Someone else edited this note at the same time. Resolve the conflict markers below and save again."
+                raise SubmoduleConflict(reason, {"conflict": True, "reason": reason, "merged_body": merged_text, "version": current_version})
+            if not merged_text.endswith("\n") and (current.endswith(b"\n") or text.endswith("\n")):
+                merged_text += "\n"  # merge_body was written for note bodies and drops the last newline; a file keeps its own
+            new_text, merged = merged_text, True
+        target.write_bytes(new_text.encode("utf-8"))
+        return {"merged": merged, "body": new_text if merged else None, "version": blob_version(new_text.encode("utf-8"))}
+
+    return commit_changes(checkout, repo_name, lambda r: f"Merge concurrent edits to {relpath}" if r["merged"] else f"Edit {relpath}", author, mutate)
+
+
+def _target(co: Path, relpath: str) -> Path:
+    """`relpath` inside the checkout — never .git, never outside, never through a symlink."""
+    parts = [p for p in relpath.split("/") if p]
+    if not parts or any(p in (".", "..", ".git") for p in parts):
+        raise SubmoduleInvalid("Invalid path.")
+    target = co.joinpath(*parts)
+    probe = co
+    for part in parts[:-1]:
+        probe = probe / part
+        if probe.is_symlink():
+            raise SubmoduleInvalid("Invalid path.")
+    if target.is_symlink() or not target.resolve().is_relative_to(co.resolve()):
+        raise SubmoduleInvalid("Invalid path.")
+    return target
+
+
+def create_note(checkout: Path, repo_name: str, relpath: str, text: str, author: str) -> None:
+    def mutate(co: Path) -> None:
+        target = _target(co, relpath)
+        if target.exists():
+            raise SubmoduleInvalid(f"{target.name} already exists here.")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    commit_changes(checkout, repo_name, f"Add {relpath}", author, mutate)
+
+
+def create_folder(checkout: Path, repo_name: str, relpath: str, author: str) -> None:
+    def mutate(co: Path) -> None:
+        target = _target(co, relpath)
+        if target.exists():
+            raise SubmoduleInvalid(f"{target.name} already exists here.")
+        target.mkdir(parents=True)
+        (target / KEEP_FILE).touch()
+    commit_changes(checkout, repo_name, f"Add folder {relpath}", author, mutate)
+
+
+def store_file(checkout: Path, repo_name: str, relpath: str, data: bytes, author: str) -> None:
+    def mutate(co: Path) -> None:
+        target = _target(co, relpath)
+        if target.exists():
+            raise SubmoduleInvalid(f"{target.name} already exists here.")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    commit_changes(checkout, repo_name, f"Add {relpath}", author, mutate)
+
+
+def delete_entry(checkout: Path, repo_name: str, relpath: str, author: str) -> None:
+    def mutate(co: Path) -> None:
+        target = _target(co, relpath)
+        if target.is_file():
+            if not file_kind(target.name):
+                raise SubmoduleInvalid("praxis.md only manages notes, PDFs and images.")
+            target.unlink()
+            return
+        if not target.is_dir():
+            raise SubmoduleInvalid("Nothing to delete there.")
+        # a folder can hold files praxis.md doesn't show — refuse rather than delete what nobody can see
+        for dirpath, dirnames, filenames in os.walk(target):
+            dirnames[:] = [d for d in dirnames if d != ".git"]
+            hidden = [f for f in filenames if not file_kind(f) and f != KEEP_FILE]
+            if hidden:
+                raise SubmoduleInvalid(f"This folder also holds files praxis.md doesn't show (like {hidden[0]}) — delete it from git instead.")
+        shutil.rmtree(target)
+    commit_changes(checkout, repo_name, f"Delete {relpath}", author, mutate)
+
+
+def move_entry(checkout: Path, repo_name: str, src: str, dst: str, author: str) -> None:
+    """Rename or move a note/PDF/image or a whole folder — `dst` is the full new path."""
+    def mutate(co: Path) -> None:
+        source, target = _target(co, src), _target(co, dst)
+        if not source.exists():
+            raise SubmoduleInvalid("Nothing to move there.")
+        if source.is_file() and not file_kind(source.name):
+            raise SubmoduleInvalid("praxis.md only manages notes, PDFs and images.")
+        if source.is_file() and target.suffix.lower() != source.suffix.lower():
+            raise SubmoduleInvalid("Keep the file's extension.")
+        if target.exists():
+            raise SubmoduleInvalid(f"{target.name} already exists there.")
+        if source.is_dir() and target.resolve().is_relative_to(source.resolve()):
+            raise SubmoduleInvalid("A folder can't go inside itself.")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        source.rename(target)
+    commit_changes(checkout, repo_name, f"Move {src} to {dst}", author, mutate)

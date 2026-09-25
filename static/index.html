@@ -380,24 +380,49 @@
   </dialog>
 
   <dialog id="folder-settings-dialog">
-    <h3 style="margin:0 0 4px">Folder settings</h3>
-    <div id="folder-settings-normal">
-      <p class="muted">Anyone with access can see what's inside. Writing here (new notes, uploads, subfolders) is open to any editor, unless you name specific people below.</p>
+    <div class="fs-head">
+      <span class="fs-icon"><span id="fs-icon" class="material-symbols-outlined" aria-hidden="true">folder</span></span>
+      <div class="fs-title">
+        <h3 id="fs-name">Folder</h3>
+        <span id="fs-path" class="muted"></span>
+      </div>
+      <span id="fs-type" class="role-badge"></span>
+    </div>
+
+    <section class="fs-section">
+      <h4>Owner</h4>
+      <div id="fs-owner" class="chip-list"></div>
+    </section>
+
+    <section class="fs-section">
+      <h4>Can write</h4>
       <div id="folder-users-chips" class="chip-list"></div>
       <input type="text" id="folder-users-add" autocomplete="off" placeholder="Add a person who can write here…" />
+      <p id="fs-write-hint" class="muted fs-hint"></p>
+    </section>
+
+    <section class="fs-section">
+      <h4>Read only</h4>
+      <div id="fs-readers" class="chip-list"></div>
+    </section>
+
+    <section id="folder-settings-normal" class="fs-section">
       <label class="folder-settings-toggle">
-        <input type="checkbox" id="folder-submodule-toggle" /> Turn into a git submodule (own repo on Forgejo)
+        <input type="checkbox" id="folder-submodule-toggle" /> Turn into a git repository (own repo on Forgejo)
       </label>
-    </div>
-    <div id="folder-settings-submodule" hidden>
-      <p class="muted">This is a git submodule — anyone with editor access can clone/push, no per-person list. History can't be force-pushed or deleted from here.</p>
+    </section>
+
+    <section id="folder-settings-submodule" class="fs-section" hidden>
+      <h4>Git repository</h4>
       <label>Clone URL (HTTPS)
         <span class="copy-field"><input type="text" id="folder-submodule-remote" readonly /><button type="button" class="btn-tonal copy-btn" data-copy-from="folder-submodule-remote">Copy</button></span>
       </label>
       <label>Clone URL (SSH)
         <span class="copy-field"><input type="text" id="folder-submodule-remote-ssh" readonly /><button type="button" class="btn-tonal copy-btn" data-copy-from="folder-submodule-remote-ssh">Copy</button></span>
       </label>
-    </div>
+      <p class="muted fs-hint">History can't be force-pushed or deleted from here. Unlinking only removes the folder from praxis.md — the repository stays on Forgejo.</p>
+    </section>
+
     <div class="dialog-actions">
       <span id="folder-settings-status"></span>
       <span class="dialog-actions-spacer"></span>
@@ -427,6 +452,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/lib/codemirror.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/mode/markdown/markdown.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/addon/display/placeholder.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/mode/yaml/yaml.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>

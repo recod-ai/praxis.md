@@ -656,23 +656,39 @@ directory containing a `.git` entry (a submodule's checkout always has
 one), so files inside a submodule never get scanned as if they were
 praxis.md items (no ids, no frontmatter, no search).
 
-**Browsing one is a separate, read-only view** (`GET .../submodule-files`,
-`.../submodule-file`): opening the folder first brings its local checkout up
-to the default branch on Forgejo (`submodules.sync_checkout`, at most every
-15 s — pushes made straight to archeion show up), then lists only notes
-(`.md`), PDFs and images; everything else is hidden, as are directories with
-none of those. PDFs and images open in the same viewer as attachments. A note (`.md`) opens
-in the regular note editor (CodeMirror, preview, read mode) in a "repo file"
-mode: no item header/ownership/history, no autosave, and its preview goes
-through an allowlist sanitizer (the repo's content is written by anyone with
-push access, unlike a note edited in the app) with relative images/links
-resolved inside the repo. Saving a note is a commit
-(authored by the editor, `PUT .../submodule-file`, editors only) pushed to the
-repo on Forgejo — refused with 409 if the file changed there since it was
-opened (the editor sends the version it loaded), never a force-push, and a
-rejected push leaves no local commit. So the checkout only ever holds what's on
-Forgejo, which is what makes the hard reset on sync safe. Clone URLs are
-shown as https and ssh (`PRAXIS_SUBMODULES_SSH_PORT`).
+**A submodule folder is browsed and edited like a normal folder — on the
+repository.** Opening it (`GET .../submodule-files`) first brings its local
+checkout up to the default branch on Forgejo (`submodules.sync_checkout`, at
+most every 15 s, `PRAXIS_SUBMODULES_SYNC_SECONDS` — pushes made straight to
+archeion show up), then lists notes (`.md`), PDFs and images, plus folders that
+hold some (or were made on purpose, with a `.gitkeep`); everything else is
+hidden, never touched. List and Grid views, breadcrumb, **New note / New folder /
+Upload, rename, delete and drag-to-move** all work as in a normal folder; the
+"Owner"/"Modified" columns are the last commit's author and date. What is left
+out is what makes no sense in a repo: the item header (owner/status/tags — a
+note is a bare `.md`, no frontmatter, no template) and per-folder write
+permissions (anyone with edit access to the project can push).
+
+Every write goes through one path (`submodules.commit_changes`, routes
+`PUT .../submodule-file`, `.../submodule-entries[/move]`, `.../submodule-upload`,
+editors only): sync with Forgejo → change files → commit as the acting user →
+push to the default branch. Never a force-push; a rejected push is undone
+locally, so the checkout only ever holds what's on Forgejo (which is what makes
+the hard reset on sync safe). Deleting a folder that holds files praxis.md
+doesn't show is refused. The workspace's own routes (create note/folder,
+attachments, move a note) refuse to write inside a submodule folder.
+
+A note (`.md`) opens in the regular note editor in a "repo file" mode: no item
+header/ownership/history; **autosave** like any note, each save being a commit;
+if the file changed on Forgejo meanwhile, the two edits are **merged** (three-way,
+the base version is git's own blob id, pulled back out of the repo) and the merged
+text replaces the editor's, with a banner — overlapping lines come back as a 409
+with conflict markers to resolve on screen, and autosave stays paused until the
+markers are gone. Its preview goes through an allowlist sanitizer (the repo's
+content is written by anyone with push access, unlike a note edited in the app),
+with relative images/links resolved inside the repo. PDFs and images open in the
+attachment viewer. Clone URLs are shown as https and ssh
+(`PRAXIS_SUBMODULES_SSH_PORT`).
 
 A submodule repo is created **without** any initial file (no README): just
 one empty commit, because `git submodule add` refuses a repo with none.

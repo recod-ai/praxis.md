@@ -6,6 +6,7 @@ import mimetypes
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -356,6 +357,16 @@ def _sanitize_relpath(raw: str) -> str:
     return "/".join(p for p in parts if p and p != "." and p != "..")
 
 
+def _refuse_inside_submodule(root: Path, safe_path: str) -> None:
+    """The workspace's own notes/folders/attachments are written straight to
+    disk and committed to the workspace repo — inside a submodule folder that
+    would leave files in its checkout that no repo has. Those folders are
+    written through the submodule routes only (commits on their own repo)."""
+    for key in config.read_submodules_registry(root):
+        if safe_path == key or safe_path.startswith(key + "/"):
+            raise HTTPException(400, "That folder is a git repository — add to it from its own folder view.")
+
+
 def _list_items(scope_dir: Path) -> list[dict]:
     return index.list_items(config.resolve_content_dir(scope_dir))
 
@@ -419,6 +430,7 @@ def _create_folder(scope_dir: Path, req: FolderRequest, acting_user: str) -> dic
     parent_path = "/".join(safe_path.split("/")[:-1])
     with git_store.LOCK:
         root = _notes_root(content_dir)
+        _refuse_inside_submodule(root, safe_path)
         parent_meta = config.read_folder_config(root / parent_path) if parent_path else {}
         decision = check_folder_write(parent_meta, _role_for_scope(scope_dir, acting_user), acting_user)
         if not decision.allowed:
@@ -448,6 +460,7 @@ def _move_item(scope_dir: Path, item_id: str, req: MoveRequest, acting_user: str
             raise HTTPException(400, "Only notes can be organized into folders.")
 
         dest_path = _sanitize_relpath(req.folder)
+        _refuse_inside_submodule(_notes_root(content_dir), dest_path)
         dest_meta = config.read_folder_config(_notes_root(content_dir) / dest_path) if dest_path else {}
         decision = check_folder_write(dest_meta, _role_for_scope(scope_dir, acting_user), acting_user)
         if not decision.allowed:
@@ -719,28 +732,6 @@ def _list_attachments(scope_dir: Path, raw_path: str) -> list[dict]:
     ]
 
 
-# What a submodule folder shows inside praxis.md: notes, PDFs and images.
-# Anything else in the repo (code, data, …) is hidden here, not deleted.
-_SUBMODULE_VIEWABLE = {
-    ".md": "md", ".markdown": "md", ".pdf": "pdf",
-    ".png": "image", ".jpg": "image", ".jpeg": "image", ".gif": "image", ".webp": "image", ".svg": "image",
-}
-
-
-def _submodule_file_kind(name: str) -> str | None:
-    return _SUBMODULE_VIEWABLE.get(Path(name).suffix.lower())
-
-
-def _has_viewable_file(directory: Path) -> bool:
-    """Whether anything praxis.md would show lives under this directory — an
-    empty-of-notes folder (say `src/`) isn't listed at all."""
-    for dirpath, dirnames, filenames in os.walk(directory):
-        dirnames[:] = [d for d in dirnames if d != ".git" and not (Path(dirpath) / d).is_symlink()]
-        if any(_submodule_file_kind(f) and not (Path(dirpath) / f).is_symlink() for f in filenames):
-            return True
-    return False
-
-
 def _resolve_submodule_path(scope_dir: Path, raw_path: str) -> tuple[str, Path, str, dict]:
     """(submodule folder path, its checkout, the path inside the repo, the
     scope's submodule registry) for a folder/file path that starts inside a
@@ -767,12 +758,25 @@ def _recorded_repo_name(scope_dir: Path, sm_path: str, registry: dict) -> str:
     return remote.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git") or _submodule_repo_name(scope_dir, sm_path)
 
 
+def _last_change(checkout: Path, relpath: str) -> tuple[str | None, str | None]:
+    """Who last committed to this path and when (date) — the repo's counterpart
+    of a note's owner/modified columns."""
+    out = subprocess.run(
+        ["git", "-C", str(checkout), "log", "-1", "--format=%an%x1f%as", "--", relpath],
+        capture_output=True, text=True, timeout=10,
+    )
+    if out.returncode != 0 or "\x1f" not in out.stdout:
+        return None, None
+    author, date = out.stdout.strip().split("\x1f", 1)
+    return author or None, date or None
+
+
 def _list_submodule_files(scope_dir: Path, raw_path: str) -> dict:
     """The notes, PDFs and images of a submodule folder (or of a directory
     inside it), read from its local checkout after bringing that up to date
     with what's on Forgejo — so what was pushed straight to archeion shows up
-    here. Read-only. If Forgejo can't be reached the last checkout is still
-    listed, with `sync_error` saying why it may be stale."""
+    here. If Forgejo can't be reached the last checkout is still listed, with
+    `sync_error` saying why it may be stale."""
     sm_path, checkout, sub, registry = _resolve_submodule_path(scope_dir, raw_path)
     remote = registry[sm_path].get("remote") or ""
     repo_name = _recorded_repo_name(scope_dir, sm_path, registry)
@@ -791,13 +795,18 @@ def _list_submodule_files(scope_dir: Path, raw_path: str) -> dict:
     for child in sorted(target.iterdir(), key=lambda c: (not c.is_dir(), c.name.lower())):
         if child.name == ".git" or child.is_symlink():
             continue
+        rel = f"{sub}/{child.name}" if sub else child.name
         if child.is_dir():
-            if _has_viewable_file(child):
-                entries.append({"name": child.name, "kind": "dir", "size": None})
-            continue
-        kind = _submodule_file_kind(child.name)
-        if kind:
-            entries.append({"name": child.name, "kind": kind, "size": child.stat().st_size})
+            if not submodules.shows_in_praxis(child):
+                continue
+            kind, size = "dir", None
+        else:
+            kind = submodules.file_kind(child.name)
+            if not kind:
+                continue
+            size = child.stat().st_size
+        author, modified = _last_change(checkout, rel) if len(entries) < 200 else (None, None)
+        entries.append({"name": child.name, "kind": kind, "size": size, "author": author, "modified": modified})
     return {
         "submodule": sm_path,
         "subpath": sub,
@@ -814,7 +823,7 @@ def _submodule_file_response(scope_dir: Path, raw_path: str) -> FileResponse:
     inside praxis.md. Only the kinds listed above are ever served, and never
     anything outside the checkout (or through a symlink)."""
     sm_path, checkout, sub, registry = _resolve_submodule_path(scope_dir, raw_path)
-    kind = _submodule_file_kind(sub)
+    kind = submodules.file_kind(sub)
     if kind == "md":
         # a note is about to be opened (maybe for editing): don't hand out a copy older than the repo — best effort, the last checkout is still served if Forgejo can't be reached
         with git_store.LOCK:
@@ -834,30 +843,99 @@ def _submodule_file_response(scope_dir: Path, raw_path: str) -> FileResponse:
         # and this makes the direct URL just as inert
         headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
     if kind == "md":
-        headers["X-Content-Version"] = submodules.content_version(target.read_bytes())
+        headers["X-Content-Version"] = submodules.blob_version(target.read_bytes())
     return FileResponse(target, media_type=media_type, content_disposition_type="inline", headers=headers)
 
 
-def _save_submodule_file(scope_dir: Path, req: SubmoduleFileSave, acting_user: str) -> dict:
-    """Edits one markdown file of a submodule folder: the change becomes a
-    commit (authored by the person editing) pushed to the repo on Forgejo —
-    the same repo people clone, so it's the same history. Refused with 409 if
-    the file changed there since it was opened."""
-    sm_path, checkout, sub, registry = _resolve_submodule_path(scope_dir, req.path)
-    target = checkout / sub
-    if not sub or _submodule_file_kind(sub) != "md" or target.is_symlink() or not target.is_file() or not target.resolve().is_relative_to(checkout.resolve()):
-        raise HTTPException(404, "Only existing notes (.md) can be edited here.")
-    if len(req.content.encode("utf-8")) > config.MAX_UPLOAD_BYTES:
-        raise HTTPException(413, "This note is too large to save here.")
+def _submodule_write(scope_dir: Path, raw_path: str, action, *, need_sub: bool = True):
+    """Runs one write against a submodule's repo (`action(checkout, repo_name,
+    sub)`), holding the workspace lock, and turns the module's errors into
+    HTTP ones: a conflict is 409, anything else about the repo 400/502."""
+    sm_path, checkout, sub, registry = _resolve_submodule_path(scope_dir, raw_path)
+    if need_sub and not sub:
+        raise HTTPException(400, "That's the submodule folder itself.")
     repo_name = _recorded_repo_name(scope_dir, sm_path, registry)
     with git_store.LOCK:
         try:
-            version = submodules.commit_file(checkout, repo_name, sub, req.content, req.base, acting_user)
+            return action(checkout, repo_name, sub)
         except submodules.SubmoduleConflict as err:
-            raise HTTPException(409, str(err))
+            raise HTTPException(409, err.payload)
+        except submodules.SubmoduleInvalid as err:
+            raise HTTPException(400, str(err))
         except submodules.SubmoduleError as err:
             raise HTTPException(502, str(err))
-    return {"version": version}
+
+
+def _save_submodule_file(scope_dir: Path, req: SubmoduleFileSave, acting_user: str) -> dict:
+    """Edits one markdown note of a submodule folder — a commit (authored by
+    the person editing) pushed to the repo on Forgejo, merged with concurrent
+    edits like a normal note's save (409 with conflict markers on overlap)."""
+    if len(req.content.encode("utf-8")) > config.MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "This note is too large to save here.")
+
+    def act(checkout, repo_name, sub):
+        target = checkout / sub
+        if submodules.file_kind(sub) != "md" or target.is_symlink() or not target.is_file():
+            raise HTTPException(404, "Only existing notes (.md) can be edited here.")
+        return submodules.save_note(checkout, repo_name, sub, req.content, req.base, acting_user)
+
+    result = _submodule_write(scope_dir, req.path, act)
+    return {"ok": True, **result}
+
+
+class SubmoduleEntryRequest(BaseModel):
+    path: str  # full path: submodule folder + path inside the repo
+    kind: Literal["note", "folder"] = "note"
+    content: str = ""
+    to: str | None = None  # move/rename: the full new path
+
+
+def _create_submodule_entry(scope_dir: Path, req: SubmoduleEntryRequest, acting_user: str) -> dict:
+    def act(checkout, repo_name, sub):
+        if req.kind == "folder":
+            submodules.create_folder(checkout, repo_name, sub, acting_user)
+        else:
+            if submodules.file_kind(sub) != "md":
+                raise HTTPException(400, "A note's name must end in .md.")
+            submodules.create_note(checkout, repo_name, sub, req.content, acting_user)
+        return {"path": sub}
+
+    return _submodule_write(scope_dir, req.path, act)
+
+
+def _delete_submodule_entry(scope_dir: Path, raw_path: str, acting_user: str) -> dict:
+    _submodule_write(scope_dir, raw_path, lambda checkout, repo_name, sub: submodules.delete_entry(checkout, repo_name, sub, acting_user))
+    return {"ok": True}
+
+
+def _move_submodule_entry(scope_dir: Path, req: SubmoduleEntryRequest, acting_user: str) -> dict:
+    if not req.to:
+        raise HTTPException(400, "Missing destination.")
+    sm_path, _co, dst_sub, _reg = _resolve_submodule_path(scope_dir, req.to)
+    if not dst_sub:
+        raise HTTPException(400, "Invalid destination.")
+    _submodule_write(scope_dir, req.path, lambda checkout, repo_name, sub: submodules.move_entry(checkout, repo_name, sub, dst_sub, acting_user))
+    return {"ok": True}
+
+
+async def _upload_submodule_file(scope_dir: Path, folder: str, file: UploadFile, acting_user: str) -> dict:
+    name = re.sub(r"[^\w.\- ]", "-", Path(file.filename or "").name).strip(" .")
+    if not name or not submodules.file_kind(name):
+        raise HTTPException(400, "Only notes, PDFs and images can be added here.")
+    data = await file.read(config.MAX_UPLOAD_BYTES + 1)
+    if len(data) > config.MAX_UPLOAD_BYTES:
+        raise HTTPException(413, f"That file is larger than {config.MAX_UPLOAD_BYTES // (1024 * 1024)} MB.")
+    _sm, checkout, sub, _reg = _resolve_submodule_path(scope_dir, folder)
+
+    def act(checkout, repo_name, sub_dir):
+        stem, ext = Path(name).stem, Path(name).suffix
+        candidate, n = name, 1
+        while (checkout / sub_dir / candidate).exists():
+            candidate, n = f"{stem}-{n}{ext}", n + 1
+        submodules.store_file(checkout, repo_name, f"{sub_dir}/{candidate}" if sub_dir else candidate, data, acting_user)
+        return {"name": candidate}
+
+    return _submodule_write(scope_dir, folder, act, need_sub=False)
 
 
 async def _save_attachment(scope_dir: Path, raw_path: str, file: UploadFile, acting_user: str) -> dict:
@@ -868,6 +946,7 @@ async def _save_attachment(scope_dir: Path, raw_path: str, file: UploadFile, act
 
     content_dir, git_root = config.resolve_scope(scope_dir)
     with git_store.LOCK:
+        _refuse_inside_submodule(_notes_root(content_dir), safe_path)
         folder_dir = _notes_root(content_dir) / safe_path
         folder_meta = config.read_folder_config(folder_dir)
         decision = check_folder_write(folder_meta, _role_for_scope(scope_dir, acting_user), acting_user)
@@ -1045,6 +1124,7 @@ def _create_item(scope_dir: Path, req: CreateRequest, project_slug: str | None, 
             dest_dir = _notes_root(content_dir)
             if req.folder:
                 safe_folder = _sanitize_relpath(req.folder)
+                _refuse_inside_submodule(dest_dir, safe_folder)
                 folder_meta = config.read_folder_config(dest_dir / safe_folder)
                 decision = check_folder_write(folder_meta, _role_for_scope(scope_dir, owner), owner)
                 if not decision.allowed:
@@ -2112,6 +2192,26 @@ def project_save_submodule_file(slug: str, req: SubmoduleFileSave, user: str = D
     return _save_submodule_file(config.project_dir(slug), req, acting_user=user)
 
 
+@app.post("/api/projects/{slug}/submodule-entries")
+def project_create_submodule_entry(slug: str, req: SubmoduleEntryRequest, user: str = Depends(require_project_editor)):
+    return _create_submodule_entry(config.project_dir(slug), req, acting_user=user)
+
+
+@app.delete("/api/projects/{slug}/submodule-entries")
+def project_delete_submodule_entry(slug: str, path: str, user: str = Depends(require_project_editor)):
+    return _delete_submodule_entry(config.project_dir(slug), path, acting_user=user)
+
+
+@app.post("/api/projects/{slug}/submodule-entries/move")
+def project_move_submodule_entry(slug: str, req: SubmoduleEntryRequest, user: str = Depends(require_project_editor)):
+    return _move_submodule_entry(config.project_dir(slug), req, acting_user=user)
+
+
+@app.post("/api/projects/{slug}/submodule-upload")
+async def project_upload_submodule_file(slug: str, folder: str = Form(""), file: UploadFile = File(...), user: str = Depends(require_project_editor)):
+    return await _upload_submodule_file(config.project_dir(slug), folder, file, acting_user=user)
+
+
 @app.post("/api/projects/{slug}/attachments")
 async def project_upload_attachment(
     slug: str, folder: str = Form(""), file: UploadFile = File(...), user: str = Depends(require_project_editor)
@@ -2344,6 +2444,26 @@ def kb_submodule_file(slug: str, path: str, user: str = Depends(require_kb_acces
 @app.put("/api/knowledge-bases/{slug}/submodule-file")
 def kb_save_submodule_file(slug: str, req: SubmoduleFileSave, user: str = Depends(require_kb_editor)):
     return _save_submodule_file(config.kb_dir(slug), req, acting_user=user)
+
+
+@app.post("/api/knowledge-bases/{slug}/submodule-entries")
+def kb_create_submodule_entry(slug: str, req: SubmoduleEntryRequest, user: str = Depends(require_kb_editor)):
+    return _create_submodule_entry(config.kb_dir(slug), req, acting_user=user)
+
+
+@app.delete("/api/knowledge-bases/{slug}/submodule-entries")
+def kb_delete_submodule_entry(slug: str, path: str, user: str = Depends(require_kb_editor)):
+    return _delete_submodule_entry(config.kb_dir(slug), path, acting_user=user)
+
+
+@app.post("/api/knowledge-bases/{slug}/submodule-entries/move")
+def kb_move_submodule_entry(slug: str, req: SubmoduleEntryRequest, user: str = Depends(require_kb_editor)):
+    return _move_submodule_entry(config.kb_dir(slug), req, acting_user=user)
+
+
+@app.post("/api/knowledge-bases/{slug}/submodule-upload")
+async def kb_upload_submodule_file(slug: str, folder: str = Form(""), file: UploadFile = File(...), user: str = Depends(require_kb_editor)):
+    return await _upload_submodule_file(config.kb_dir(slug), folder, file, acting_user=user)
 
 
 @app.post("/api/knowledge-bases/{slug}/attachments")

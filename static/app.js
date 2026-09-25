@@ -8,6 +8,7 @@ const editorDialog = document.getElementById("editor-dialog");
 const editorEl = document.getElementById("editor");
 const cm = CodeMirror.fromTextArea(editorEl, {
   mode: "markdown",
+  placeholder: "Start writing here — Markdown, and $math$ works too.",
   lineWrapping: true,
   // F04: measure the whole document so the editor can grow to its content
   // (short items no longer open at a fixed 88vh, half-empty) — see the
@@ -412,6 +413,13 @@ const folderUsersAdd = document.getElementById("folder-users-add");
 const folderSubmoduleToggle = document.getElementById("folder-submodule-toggle");
 const folderSubmoduleRemote = document.getElementById("folder-submodule-remote");
 const folderSubmoduleRemoteSsh = document.getElementById("folder-submodule-remote-ssh");
+const fsIcon = document.getElementById("fs-icon");
+const fsName = document.getElementById("fs-name");
+const fsPath = document.getElementById("fs-path");
+const fsType = document.getElementById("fs-type");
+const fsOwner = document.getElementById("fs-owner");
+const fsReaders = document.getElementById("fs-readers");
+const fsWriteHint = document.getElementById("fs-write-hint");
 const folderSettingsStatus = document.getElementById("folder-settings-status");
 const folderSettingsCloseBtn = document.getElementById("folder-settings-close");
 const folderSettingsSaveBtn = document.getElementById("folder-settings-save");
@@ -514,6 +522,13 @@ function currentRoleForScope() {
 // --- editor dialog (CodeMirror + math/markdown preview) ---
 
 const editorPane = document.getElementById("editor-pane");
+// the blank part of the pane below the last line is part of the editor too
+editorPane.addEventListener("mousedown", (e) => {
+  if (e.target.closest(".CodeMirror-lines, .CodeMirror-gutters, .CodeMirror-scrollbar-filler, .CodeMirror-vscrollbar, .CodeMirror-hscrollbar")) return;
+  e.preventDefault();
+  cm.focus();
+  cm.setCursor(cm.lastLine(), cm.getLine(cm.lastLine()).length);
+});
 const preview = document.getElementById("preview");
 const metaSummary = document.getElementById("meta-summary");
 const saveStatus = document.getElementById("save-status");
@@ -721,6 +736,7 @@ let saveInFlight = false;
 
 async function saveCurrentItem() {
   cancelPendingAutosave();
+  if (repoFile) return saveRepoFile();
   if (!currentId) return;
   if (saveInFlight) {
     // still typing while the previous autosave is in transit — don't fire a
@@ -795,7 +811,7 @@ editorDialog.addEventListener("close", () => {
 });
 // Escape would drop unsaved repo-file edits without asking
 editorDialog.addEventListener("cancel", (e) => {
-  if (repoFile && repoFile.dirty && !confirm("Discard your unsaved changes to this note?")) e.preventDefault();
+  if (repoFileNeedsConfirm() && !confirm("Your last changes to this note weren't saved. Discard them?")) e.preventDefault();
 });
 
 // --- real-time: presence + live updates (SSE) ---
@@ -975,10 +991,15 @@ cm.on("change", (instance, changeObj) => {
   renderPreview();
   if (changeObj.origin === "setValue") return; // openItem() loading content, not a real edit
   if (repoFile) {
-    // no autosave here: every save is a commit on the repository
     repoFile.dirty = true;
     saveStatus.style.color = "var(--on-surface-variant)";
-    saveStatus.textContent = "Unsaved changes — Save commits to the repository";
+    if (hasConflictMarkers(cm.getValue())) {
+      // never push a half-resolved merge to a shared repo — saving resumes once the markers are gone
+      saveStatus.textContent = "Resolve the conflict markers to save";
+      return;
+    }
+    saveStatus.textContent = "Unsaved changes…";
+    scheduleAutosave();
     return;
   }
   // reset color explicitly — otherwise this neutral status can render in
@@ -1029,7 +1050,7 @@ fullscreenBtn.addEventListener("click", () => {
 });
 
 document.getElementById("editor-close").addEventListener("click", () => {
-  if (repoFile && repoFile.dirty && !confirm("Discard your unsaved changes to this note?")) return;
+  if (repoFileNeedsConfirm() && !confirm("Your last changes to this note weren't saved. Discard them?")) return;
   editorDialog.close();
 });
 
@@ -3156,9 +3177,10 @@ attachmentFileInput.addEventListener("change", async () => {
   const formData = new FormData();
   formData.append("folder", currentNoteFolder);
   formData.append("file", file);
-  const res = await fetch(attachmentsBaseUrl(), { method: "POST", body: formData });
+  const inRepo = !!submoduleFolderFor(currentNoteFolder);
+  const res = await fetch(inRepo ? submoduleUploadUrl() : attachmentsBaseUrl(), { method: "POST", body: formData });
   if (res.ok) {
-    await loadNoteAttachments();
+    if (!inRepo) await loadNoteAttachments();
     renderCurrentView();
   } else {
     showToast((await res.json()).detail || "Could not upload file.", "error");
@@ -3171,10 +3193,42 @@ attachmentFileInput.addEventListener("change", async () => {
 let folderSettingsPath = null;
 let folderSettingsUsers = [];
 
+// A person as a chip: avatar, name, and a small badge (owner / admin / editor / guest).
+function personChipHTML(username, badge, removable) {
+  return `<span class="tag-chip person-chip">${avatarHTML(username)} ${displayNameFor(username)}` +
+    (badge ? `<span class="role-badge role-${badge}">${badge}</span>` : "") +
+    (removable ? `<button type="button" data-user="${username}" aria-label="Remove ${displayNameFor(username)}">&times;</button>` : "") +
+    "</span>";
+}
+
+let folderSettingsFolder = null; // the folder object the dialog is showing
+let folderSettingsCanManage = false;
+
+// "Can write" shows who can actually write, not only who was named:
+//  - a git repository: every editor/admin of the project (no per-person list there);
+//  - a normal folder with nobody named: the same, every editor/admin;
+//  - a normal folder with people named: the owner, the admins (always), and the named people (removable).
 function renderFolderUsersChips() {
-  folderUsersChips.innerHTML = folderSettingsUsers
-    .map((u) => `<span class="tag-chip">${avatarHTML(u)} ${displayNameFor(u)}<button type="button" data-user="${u}">&times;</button></span>`)
-    .join("");
+  const folder = folderSettingsFolder;
+  const members = scopeConfig ? scopeConfig.members : {};
+  const withRole = (role) => Object.keys(members).filter((u) => members[u] === role).sort();
+  const admins = withRole("admin");
+  const editors = withRole("editor");
+  const isSubmodule = folder.type === "submodule";
+  let html = "";
+  if (isSubmodule || !folderSettingsUsers.length) {
+    html = [...admins.map((u) => personChipHTML(u, "admin")), ...editors.map((u) => personChipHTML(u, "editor"))].join("");
+    fsWriteHint.textContent = isSubmodule
+      ? "Everyone with edit access to this project can push to the repository — there's no per-person list for a git repository."
+      : "Open to every editor of this project. Add people below to restrict writing to them (admins can always write).";
+  } else {
+    const named = new Set([folder.owner, ...admins, ...folderSettingsUsers].filter(Boolean));
+    if (folder.owner) html += personChipHTML(folder.owner, "owner");
+    for (const u of admins) if (u !== folder.owner) html += personChipHTML(u, "admin");
+    for (const u of folderSettingsUsers) if (u !== folder.owner && !admins.includes(u)) html += personChipHTML(u, members[u] || "", folderSettingsCanManage);
+    fsWriteHint.textContent = `Only these ${named.size} can write here. Remove everyone to open it to all editors again.`;
+  }
+  folderUsersChips.innerHTML = html || '<span class="muted">Nobody</span>';
   for (const btn of folderUsersChips.querySelectorAll("button")) {
     btn.addEventListener("click", () => {
       folderSettingsUsers = folderSettingsUsers.filter((u) => u !== btn.dataset.user);
@@ -3185,7 +3239,12 @@ function renderFolderUsersChips() {
 }
 
 attachUserPicker(folderUsersAdd, {
-  getCandidates: () => memberCandidates(folderSettingsUsers),
+  // guests can't write anywhere, so naming one here would mean nothing
+  getCandidates: () => memberCandidates([
+    ...folderSettingsUsers,
+    ...(folderSettingsFolder && folderSettingsFolder.owner ? [folderSettingsFolder.owner] : []),
+    ...Object.keys(scopeConfig ? scopeConfig.members : {}).filter((u) => scopeConfig.members[u] === "guest"),
+  ]),
   onSelect: (candidate) => {
     folderSettingsUsers = [...folderSettingsUsers, candidate.id];
     renderFolderUsersChips();
@@ -3194,21 +3253,39 @@ attachUserPicker(folderUsersAdd, {
 
 function openFolderSettings(folder) {
   folderSettingsPath = folder.path;
+  folderSettingsFolder = folder;
   folderSettingsUsers = [...(folder.users || [])];
   folderSettingsStatus.textContent = "";
   const isSubmodule = folder.type === "submodule";
-  folderSettingsNormal.hidden = isSubmodule;
+  const role = currentRoleForScope();
+  // the server decides (main.py's PUT .../settings): the folder's owner, an admin, or anyone if it has no owner yet
+  folderSettingsCanManage = !isSubmodule && (role === "admin" || !folder.owner || folder.owner === currentUser());
+
+  fsIcon.textContent = isSubmodule ? "deployed_code" : "folder";
+  fsName.textContent = folder.path.split("/").pop();
+  fsPath.textContent = folder.path.includes("/") ? folder.path : "";
+  fsType.textContent = isSubmodule ? "git repository" : "";
+  fsType.hidden = !isSubmodule;
+  fsOwner.innerHTML = folder.owner ? personChipHTML(folder.owner, "owner") : '<span class="muted">No owner yet — the first person to save these settings becomes the owner.</span>';
+
+  const members = scopeConfig ? scopeConfig.members : {};
+  const guests = Object.keys(members).filter((u) => members[u] === "guest").sort();
+  fsReaders.innerHTML = guests.length ? guests.map((u) => personChipHTML(u, "guest")).join("") : '<span class="muted">No guests — everyone here can edit.</span>';
+
+  folderSettingsNormal.hidden = isSubmodule || !folderSettingsCanManage;
   folderSettingsSubmodule.hidden = !isSubmodule;
-  // The toggle only exists inside the normal panel (see index.html) —
-  // turning it back OFF isn't offered once a folder is already a
+  folderUsersAdd.hidden = !folderSettingsCanManage;
+  // The toggle only exists inside the normal panel — turning it back OFF isn't offered once a folder is already a
   // submodule, that's what the Delete/Unlink button below is for instead.
   folderSubmoduleToggle.checked = false;
+  folderSubmoduleToggle.disabled = false;
   folderSubmoduleRemote.value = folder.remote || "";
   folderSubmoduleRemoteSsh.value = folder.remote_ssh || "";
-  folderSettingsSaveBtn.hidden = isSubmodule; // nothing to Save in submodule mode
+  folderSettingsSaveBtn.hidden = !folderSettingsCanManage; // nothing to save for a repository, or for someone who can't manage it
   folderDeleteBtn.textContent = isSubmodule ? "Unlink folder" : "Delete folder";
   renderFolderUsersChips();
   folderSettingsDialog.showModal();
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); // showModal() focuses the first field, which would pop the people list open
 }
 
 folderSettingsCloseBtn.addEventListener("click", () => folderSettingsDialog.close());
@@ -3363,8 +3440,10 @@ function makeFolderDropTarget(el, folderPath) {
   el.addEventListener("drop", async (e) => {
     e.preventDefault();
     el.classList.remove("drag-over");
-    const noteId = e.dataTransfer.getData("text/plain");
-    await moveNoteToFolder(noteId, folderPath);
+    const payload = e.dataTransfer.getData("text/plain");
+    if (payload.startsWith("repo:")) await moveRepoEntry(payload.slice(5), folderPath);
+    else if (isRepoPath(folderPath)) showToast("Notes of the workspace can't be dropped into a git repository folder.", "error");
+    else await moveNoteToFolder(payload, folderPath);
   });
 }
 
@@ -3546,6 +3625,11 @@ function submoduleFileBase() {
   return scope.type === "project" ? `/api/projects/${scope.slug}/submodule-file` : `/api/knowledge-bases/${scope.slug}/submodule-file`;
 }
 
+// a pending autosave is flushed on close; only an edit that failed to save (or an unresolved merge) is worth asking about
+function repoFileNeedsConfirm() {
+  return !!(repoFile && repoFile.dirty && (!autosaveTimer || hasConflictMarkers(cm.getValue())));
+}
+
 function leaveRepoFileMode() {
   if (!repoFile) return;
   for (const [el, wasHidden] of repoFile.hidden) el.hidden = wasHidden;
@@ -3553,7 +3637,10 @@ function leaveRepoFileMode() {
 }
 
 async function openRepoFile(repoPath) {
-  if (repoFile && repoFile.dirty && !confirm("Discard your unsaved changes to this note?")) return;
+  if (repoFile) {
+    if (autosaveTimer) await saveCurrentItem(); // what's pending is saved, not dropped
+    if (repoFile.dirty && !confirm("Your last changes to this note weren't saved. Discard them?")) return;
+  }
   const res = await fetch(submoduleFileUrl(repoPath));
   if (!res.ok) {
     showToast((await res.json().catch(() => ({}))).detail || "Could not open this file.", "error");
@@ -3589,33 +3676,82 @@ async function openRepoFile(repoPath) {
   });
 }
 
+// A merge replaces the text under the cursor — keep the cursor and scroll where they were, instead of jumping to the top.
+function setEditorTextKeepingPlace(text) {
+  const cursor = cm.getCursor();
+  const scroll = cm.getScrollInfo();
+  cm.setValue(text);
+  cm.setCursor(cursor);
+  cm.scrollTo(scroll.left, scroll.top);
+}
+
+function hasConflictMarkers(text) {
+  return /^<<<<<<< /m.test(text) && /^>>>>>>> /m.test(text);
+}
+
+// Autosave (and the Save button) for a note of the repo: each save is a commit
+// there. If someone changed the file meanwhile the server merges the two edits
+// (the text is replaced by the merge); overlapping lines come back with conflict
+// markers to resolve on screen — the same flow as a normal note.
 async function saveRepoFile() {
-  if (!repoFile || saveInFlight) return;
+  const rf = repoFile;
+  if (!rf) return;
+  if (saveInFlight) {
+    scheduleAutosave(); // typing continues while the previous save is in transit — try again shortly
+    return;
+  }
+  if (hasConflictMarkers(cm.getValue())) return;
   saveInFlight = true;
   saveStatus.style.color = "var(--on-surface-variant)";
   saveStatus.textContent = "Saving to the repository…";
+  const sent = cm.getValue();
   try {
     const res = await fetch(submoduleFileBase(), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: `${activeSubmodule}/${repoFile.path}`, content: cm.getValue(), base: repoFile.version }),
+      body: JSON.stringify({ path: `${activeSubmodule}/${rf.path}`, content: sent, base: rf.version }),
     });
+    if (repoFile !== rf) return; // the dialog moved on to another file meanwhile
     if (res.ok) {
-      repoFile.version = (await res.json()).version;
-      repoFile.dirty = false;
-      hideEditorBanner();
-      saveStatus.style.color = "var(--success)";
-      saveStatus.textContent = "Saved to the repository.";
+      const result = await res.json();
+      rf.version = result.version;
+      if (result.merged) {
+        // git merged the two edits (no overlapping lines) — show what is now on the repository
+        setEditorTextKeepingPlace(result.body);
+        rf.dirty = false;
+        saveStatus.style.color = "var(--on-surface-variant)";
+        saveStatus.textContent = "Saved.";
+        showEditorBanner("Merged automatically with another edit made at the same time.", "info", [
+          { label: "Dismiss", onClick: hideEditorBanner },
+        ]);
+      } else {
+        rf.dirty = cm.getValue() !== sent; // typed more while it was saving → the next autosave takes it
+        if (rf.dirty) scheduleAutosave();
+        else hideEditorBanner();
+        saveStatus.style.color = "var(--success)";
+        saveStatus.textContent = "Saved to the repository.";
+      }
     } else {
-      const detail = (await res.json().catch(() => ({}))).detail || "Could not save.";
-      saveStatus.style.color = "var(--danger)";
-      saveStatus.textContent = "Not saved.";
-      const path = repoFile.path;
-      showEditorBanner(detail, "warning", res.status === 409 ? [
-        { label: "Reload from repository (discard my changes)", onClick: () => { repoFile.dirty = false; openRepoFile(path); } },
-        { label: "Keep editing", onClick: hideEditorBanner },
-      ] : [{ label: "Dismiss", onClick: hideEditorBanner }]);
+      const detail = (await res.json().catch(() => ({}))).detail;
+      if (res.status === 409 && detail && detail.conflict) {
+        // overlapping edits: git's conflict markers go into the editor to resolve by hand
+        rf.version = detail.version;
+        setEditorTextKeepingPlace(detail.merged_body || detail.current_body || cm.getValue());
+        rf.dirty = false;
+        saveStatus.textContent = "";
+        showEditorBanner(detail.reason || "Someone else edited this note at the same time.", "error", [
+          { label: "Dismiss", onClick: hideEditorBanner },
+        ]);
+      } else {
+        saveStatus.style.color = "var(--danger)";
+        saveStatus.textContent = (typeof detail === "string" && detail) || "Could not save to the repository.";
+        rf.dirty = true;
+      }
     }
+  } catch {
+    saveStatus.style.color = "var(--danger)";
+    saveStatus.textContent = "Could not reach the server — will retry.";
+    scheduleAutosave();
   } finally {
     saveInFlight = false;
   }
@@ -3632,7 +3768,94 @@ preview.addEventListener("click", (e) => {
   else if (kind) openSubmoduleFile(path);
 });
 
-async function renderSubmoduleBrowser(container) {
+function submoduleUploadUrl() {
+  return scope.type === "project" ? `/api/projects/${scope.slug}/submodule-upload` : `/api/knowledge-bases/${scope.slug}/submodule-upload`;
+}
+
+function submoduleEntriesUrl() {
+  return scope.type === "project" ? `/api/projects/${scope.slug}/submodule-entries` : `/api/knowledge-bases/${scope.slug}/submodule-entries`;
+}
+
+function isRepoPath(path) {
+  return !!activeSubmodule && (path === activeSubmodule || path.startsWith(`${activeSubmodule}/`));
+}
+
+async function repoRequest(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.ok) return true;
+  const detail = (await res.json().catch(() => ({}))).detail;
+  showToast((typeof detail === "string" && detail) || "The repository didn't accept that change.", "error");
+  return false;
+}
+
+async function deleteRepoEntry(entry, e) {
+  e.stopPropagation();
+  const what = entry.kind === "dir" ? `folder "${entry.name}" and everything in it` : `"${entry.name}"`;
+  if (!confirm(`Delete ${what}? This becomes a commit on the repository (the history keeps it).`)) return;
+  if (await repoRequest("DELETE", `${submoduleEntriesUrl()}?path=${encodeURIComponent(`${currentNoteFolder}/${entry.name}`)}`)) renderCurrentView();
+}
+
+async function renameRepoEntry(entry, e) {
+  e.stopPropagation();
+  const answer = prompt("Rename to:", entry.name);
+  if (!answer || !answer.trim() || answer.trim() === entry.name) return;
+  let name = answer.trim().replace(/[\/]/g, "-");
+  // a file keeps its extension even if it's left off
+  if (entry.kind !== "dir") {
+    const ext = entry.name.includes(".") ? entry.name.slice(entry.name.lastIndexOf(".")) : "";
+    if (ext && !name.toLowerCase().endsWith(ext.toLowerCase())) name += ext;
+  }
+  const from = `${currentNoteFolder}/${entry.name}`;
+  if (await repoRequest("POST", `${submoduleEntriesUrl()}/move`, { path: from, to: `${currentNoteFolder}/${name}` })) renderCurrentView();
+}
+
+async function moveRepoEntry(fullPath, destFolder) {
+  if (!isRepoPath(destFolder)) {
+    showToast("A repository file can only be moved inside its own repository.", "error");
+    return;
+  }
+  const name = fullPath.split("/").pop();
+  const to = `${destFolder}/${name}`;
+  if (to === fullPath) return;
+  if (await repoRequest("POST", `${submoduleEntriesUrl()}/move`, { path: fullPath, to })) renderCurrentView();
+}
+
+// Who last changed a file/folder in the repo: a praxis.md user (avatar + name) when the commit came from here, else just the name git has.
+function repoAuthorHTML(author) {
+  if (!author) return "";
+  if (userProfiles[author]) return avatarHTML(author, "avatar-owner") + " " + displayNameFor(author);
+  return escapeAttr(author);
+}
+
+function repoEntryIcon(kind) {
+  return { dir: "folder", md: "description", pdf: "picture_as_pdf", image: "image" }[kind];
+}
+
+function openRepoEntry(entry, data) {
+  if (entry.kind === "dir") {
+    currentNoteFolder = `${currentNoteFolder}/${entry.name}`;
+    renderCurrentView();
+  } else {
+    openSubmoduleFile(data.subpath ? `${data.subpath}/${entry.name}` : entry.name);
+  }
+}
+
+function makeRepoEntryDraggable(el, entry) {
+  if (entry.kind === "dir") return; // folders are renamed, not dragged — same as normal folders
+  el.draggable = true;
+  el.addEventListener("dragstart", (e) => {
+    el.classList.add("dragging");
+    e.dataTransfer.setData("text/plain", `repo:${currentNoteFolder}/${entry.name}`);
+  });
+  el.addEventListener("dragend", () => el.classList.remove("dragging"));
+}
+
+// The same list/grid, breadcrumb, new note / folder / upload, rename, delete and drag-to-move as a normal folder — on the repository, where every change is a commit. (No owner header, no per-folder permissions: anyone who can edit here can push.)
+async function renderSubmoduleBrowser(container, mode) {
   container.innerHTML = '<p class="muted">Loading…</p>';
   renderNotesBreadcrumb();
   const res = await fetch(`${submoduleFilesUrl()}?folder=${encodeURIComponent(currentNoteFolder)}`);
@@ -3643,16 +3866,20 @@ async function renderSubmoduleBrowser(container) {
   const data = await res.json();
   activeSubmodule = data.submodule;
   container.innerHTML = "";
+  const canEdit = currentRoleForScope() !== "guest";
 
   const bar = document.createElement("div");
   bar.className = "submodule-bar";
   bar.innerHTML =
-    `<span class="submodule-bar-note">Git repository${data.branch ? ` · branch <b>${escapeAttr(data.branch)}</b>` : ""} · notes, PDFs and images</span>` +
+    `<span class="submodule-bar-note"><span class="material-symbols-outlined icon-inline" aria-hidden="true">deployed_code</span> Git repository${data.branch ? ` · branch <b>${escapeAttr(data.branch)}</b>` : ""} · every change is a commit</span>` +
     `<span class="submodule-bar-actions">` +
+    (canEdit ? '<button type="button" class="btn-tonal" data-settings>Settings</button>' : "") +
     (data.remote ? `<button type="button" class="btn-tonal" data-copy="${escapeAttr(data.remote)}">Copy HTTPS URL</button>` : "") +
     (data.remote_ssh ? `<button type="button" class="btn-tonal" data-copy="${escapeAttr(data.remote_ssh)}">Copy SSH URL</button>` : "") +
     `</span>`;
   for (const b of bar.querySelectorAll("button[data-copy]")) b.addEventListener("click", () => copyText(b.dataset.copy, "Clone URL"));
+  const settingsBtn = bar.querySelector("button[data-settings]");
+  if (settingsBtn) settingsBtn.addEventListener("click", () => openFolderSettings(submoduleFolderFor(currentNoteFolder)));
   container.appendChild(bar);
   if (data.sync_error) {
     const warn = document.createElement("p");
@@ -3661,36 +3888,60 @@ async function renderSubmoduleBrowser(container) {
     container.appendChild(warn);
   }
 
-  const table = document.createElement("div");
-  table.className = "notes-table";
-  table.innerHTML = '<div class="notes-table-header"><span>Name</span><span></span><span>Size</span></div>';
+  const wrap = document.createElement("div");
+  const buttons = (entry) =>
+    canEdit
+      ? '<button type="button" class="btn-icon row-rename-btn" title="Rename" aria-label="Rename"><span class="material-symbols-outlined" aria-hidden="true">edit</span></button>' +
+        rowDeleteButtonHTML(entry.kind === "dir" ? "Delete folder" : "Delete")
+      : "";
+  const wire = (el, entry) => {
+    el.addEventListener("click", () => openRepoEntry(entry, data));
+    if (canEdit) {
+      el.querySelector(".row-rename-btn").addEventListener("click", (e) => renameRepoEntry(entry, e));
+      el.querySelector(".row-delete-btn").addEventListener("click", (e) => deleteRepoEntry(entry, e));
+      makeRepoEntryDraggable(el, entry);
+    }
+    if (entry.kind === "dir") makeFolderDropTarget(el, `${currentNoteFolder}/${entry.name}`);
+  };
+
+  if (mode === "grid") {
+    wrap.className = "notes-grid";
+    for (const entry of data.entries) {
+      const tile = document.createElement("div");
+      tile.className = entry.kind === "dir" ? "notes-tile notes-tile-folder" : "notes-tile";
+      tile.innerHTML = entry.kind === "dir"
+        ? `<div class="notes-tile-icon"><span class="material-symbols-outlined" aria-hidden="true">folder</span></div><div class="notes-tile-name">${escapeAttr(entry.name)}</div>${buttons(entry)}`
+        : `<div class="notes-tile-titlebar"><span class="notes-tile-icon"><span class="material-symbols-outlined" aria-hidden="true">${repoEntryIcon(entry.kind)}</span></span><span class="notes-tile-name">${escapeAttr(entry.name)}</span></div>` +
+          `<div class="notes-tile-footer">${repoAuthorHTML(entry.author)}</div>${buttons(entry)}`;
+      wire(tile, entry);
+      wrap.appendChild(tile);
+    }
+  } else {
+    wrap.className = "notes-table";
+    wrap.innerHTML = '<div class="notes-table-header"><span>Name</span><span>Owner</span><span>Modified</span></div>';
+    for (const entry of data.entries) {
+      const row = document.createElement("div");
+      row.className = "notes-table-row";
+      row.innerHTML =
+        `<span class="notes-name-cell"><span class="material-symbols-outlined icon-inline" aria-hidden="true">${repoEntryIcon(entry.kind)}</span> ${escapeAttr(entry.name)}${buttons(entry)}</span>` +
+        `<span>${repoAuthorHTML(entry.author)}</span><span>${entry.modified || ""}</span>`;
+      wire(row, entry);
+      wrap.appendChild(row);
+    }
+  }
   if (!data.entries.length) {
-    const empty = document.createElement("div");
-    empty.className = "notes-table-row";
-    empty.innerHTML = '<span class="notes-name-cell muted">No notes, PDFs or images here yet.</span><span></span><span></span>';
-    table.appendChild(empty);
+    const empty = document.createElement("p");
+    empty.className = "muted submodule-empty";
+    empty.textContent = canEdit
+      ? "Nothing to show here yet — add a note, a folder or a file with the + button, or push to the repository."
+      : "No notes, PDFs or images here yet.";
+    container.appendChild(empty);
   }
-  const ICONS = { dir: "folder", md: "description", pdf: "picture_as_pdf", image: "image" };
-  for (const e of data.entries) {
-    const row = document.createElement("div");
-    row.className = "notes-table-row";
-    row.innerHTML =
-      `<span class="notes-name-cell"><span class="material-symbols-outlined icon-inline" aria-hidden="true">${ICONS[e.kind]}</span> ${escapeAttr(e.name)}</span><span></span><span>${formatBytes(e.size)}</span>`;
-    row.addEventListener("click", () => {
-      if (e.kind === "dir") {
-        currentNoteFolder = `${currentNoteFolder}/${e.name}`;
-        renderCurrentView();
-      } else {
-        openSubmoduleFile(data.subpath ? `${data.subpath}/${e.name}` : e.name);
-      }
-    });
-    table.appendChild(row);
-  }
-  container.appendChild(table);
+  container.appendChild(wrap);
 }
 
 async function renderNotesList() {
-  if (submoduleFolderFor(currentNoteFolder)) return renderSubmoduleBrowser(notesListView);
+  if (submoduleFolderFor(currentNoteFolder)) return renderSubmoduleBrowser(notesListView, "list");
   await loadNoteAttachments();
   notesListView.innerHTML = "";
   renderNotesBreadcrumb();
@@ -3742,7 +3993,7 @@ async function renderNotesList() {
 }
 
 async function renderNotesGrid() {
-  if (submoduleFolderFor(currentNoteFolder)) return renderSubmoduleBrowser(notesGridView);
+  if (submoduleFolderFor(currentNoteFolder)) return renderSubmoduleBrowser(notesGridView, "grid");
   await loadNoteAttachments();
   notesGridView.innerHTML = "";
   renderNotesBreadcrumb();
@@ -3805,6 +4056,10 @@ newFolderBtn.addEventListener("click", async () => {
   const name = prompt("New folder name:");
   if (!name || !name.trim()) return;
   const path = currentNoteFolder ? `${currentNoteFolder}/${name.trim()}` : name.trim();
+  if (submoduleFolderFor(currentNoteFolder)) {
+    if (await repoRequest("POST", submoduleEntriesUrl(), { path, kind: "folder" })) renderCurrentView();
+    return;
+  }
   const res = await fetch(foldersUrl(), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -4012,6 +4267,8 @@ async function openCreateDialog(opts) {
   pendingCreateFolder = opts.folder !== undefined ? opts.folder : (pendingCreateType === "knowledge" ? currentNoteFolder : null);
 
   newTitle.value = "";
+  // a note in a git repo folder is a bare .md file: no template, no header
+  newTemplate.closest("label").hidden = !!(pendingCreateType === "knowledge" && submoduleFolderFor(pendingCreateFolder || ""));
   newPriority.innerHTML = priorityOptionsHTML("");
   newPriorityLabel.hidden = pendingCreateType !== "task";
   await refreshTemplateOptions();
@@ -4120,6 +4377,24 @@ document.getElementById("new-form").addEventListener("submit", async (e) => {
   if (pendingCreateStatus) body.status = pendingCreateStatus;
   if (pendingCreateParent) body.parent = pendingCreateParent;
   if (pendingCreateFolder) body.folder = pendingCreateFolder;
+  if (pendingCreateType === "knowledge" && submoduleFolderFor(pendingCreateFolder || "")) {
+    // a note in a git repo folder: a plain .md file (no header), committed there
+    const slug = body.title.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "note";
+    const r = await fetch(submoduleEntriesUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: `${pendingCreateFolder}/${slug}.md`, kind: "note", content: `# ${body.title}\n\n` }),
+    });
+    if (r.ok) {
+      dialog.close();
+      renderCurrentView();
+      openSubmoduleFile(`${(await r.json()).path}`);
+    } else {
+      const err = await r.json().catch(() => ({}));
+      document.getElementById("new-form-status").textContent = (typeof err.detail === "string" && err.detail) || "Could not create the note.";
+    }
+    return;
+  }
   const res = await fetch(itemsBaseUrl(), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
