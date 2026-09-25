@@ -3510,23 +3510,82 @@ async function openSubmoduleFile(repoPath) {
       showToast((await res.json().catch(() => ({}))).detail || "Could not open this file.", "error");
       return;
     }
-    const dir = repoPath.includes("/") ? repoPath.slice(0, repoPath.lastIndexOf("/")) : "";
-    const box = document.createElement("div");
-    box.className = "submodule-md preview-body";
-    box.innerHTML = renderMarkdownWithMath(await res.text(), (html) => sanitizeRepoHtml(html, dir));
-    // a link to another note/pdf/image in the same repo opens it in place
-    box.addEventListener("click", (e) => {
-      const a = e.target.closest("a[data-repo-path]");
-      if (!a) return;
-      e.preventDefault();
-      if (submoduleKindFor(a.dataset.repoPath)) openSubmoduleFile(a.dataset.repoPath);
-    });
-    attachmentViewerBody.replaceChildren(box);
+    showSubmoduleMarkdown(repoPath, await res.text(), res.headers.get("X-Content-Version") || "");
   } else {
     return;
   }
   attachmentViewerBody.classList.toggle("is-document", kind === "md");
   if (!attachmentViewerDialog.open) attachmentViewerDialog.showModal();
+}
+
+// A markdown file of the repo, rendered — with an Edit button for anyone who
+// can edit here. Saving makes a commit on the repository itself (server side).
+function showSubmoduleMarkdown(repoPath, text, version) {
+  const dir = repoPath.includes("/") ? repoPath.slice(0, repoPath.lastIndexOf("/")) : "";
+  const wrap = document.createElement("div");
+  wrap.className = "submodule-doc";
+  const head = document.createElement("div");
+  head.className = "submodule-doc-head";
+  head.innerHTML = `<span class="muted">${escapeAttr(repoPath)}</span>`;
+  if (currentRoleForScope() !== "guest") {
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "btn-tonal";
+    editBtn.textContent = "Edit";
+    editBtn.addEventListener("click", () => editSubmoduleMarkdown(repoPath, text, version));
+    head.appendChild(editBtn);
+  }
+  const box = document.createElement("div");
+  box.className = "submodule-md preview-body";
+  box.innerHTML = renderMarkdownWithMath(text, (html) => sanitizeRepoHtml(html, dir));
+  // a link to another note/pdf/image in the same repo opens it in place
+  box.addEventListener("click", (e) => {
+    const a = e.target.closest("a[data-repo-path]");
+    if (!a) return;
+    e.preventDefault();
+    if (submoduleKindFor(a.dataset.repoPath)) openSubmoduleFile(a.dataset.repoPath);
+  });
+  wrap.append(head, box);
+  attachmentViewerBody.replaceChildren(wrap);
+  attachmentViewerBody.classList.add("is-document");
+  if (!attachmentViewerDialog.open) attachmentViewerDialog.showModal();
+}
+
+function editSubmoduleMarkdown(repoPath, text, version) {
+  const wrap = document.createElement("div");
+  wrap.className = "submodule-doc";
+  wrap.innerHTML =
+    `<div class="submodule-doc-head"><span class="muted">${escapeAttr(repoPath)} — editing</span>` +
+    `<span class="submodule-doc-actions"><span class="submodule-doc-status muted"></span>` +
+    `<button type="button" class="btn-tonal" data-act="cancel">Cancel</button>` +
+    `<button type="button" class="btn-primary" data-act="save">Save</button></span></div>` +
+    `<textarea class="submodule-editor" spellcheck="false" aria-label="Markdown source"></textarea>`;
+  const area = wrap.querySelector("textarea");
+  const status = wrap.querySelector(".submodule-doc-status");
+  const saveBtn = wrap.querySelector('[data-act="save"]');
+  area.value = text;
+  wrap.querySelector('[data-act="cancel"]').addEventListener("click", () => showSubmoduleMarkdown(repoPath, text, version));
+  saveBtn.addEventListener("click", async () => {
+    saveBtn.disabled = true;
+    status.textContent = "Saving…";
+    const base = scope.type === "project" ? `/api/projects/${scope.slug}/submodule-file` : `/api/knowledge-bases/${scope.slug}/submodule-file`;
+    const res = await fetch(base, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: `${activeSubmodule}/${repoPath}`, content: area.value, base: version }),
+    });
+    if (res.ok) {
+      const saved = await res.json();
+      showToast("Saved to the repository");
+      showSubmoduleMarkdown(repoPath, area.value, saved.version);
+    } else {
+      saveBtn.disabled = false;
+      status.textContent = (await res.json().catch(() => ({}))).detail || "Could not save.";
+    }
+  });
+  attachmentViewerBody.replaceChildren(wrap);
+  attachmentViewerBody.classList.add("is-document");
+  area.focus();
 }
 
 async function renderSubmoduleBrowser(container) {
@@ -3544,7 +3603,7 @@ async function renderSubmoduleBrowser(container) {
   const bar = document.createElement("div");
   bar.className = "submodule-bar";
   bar.innerHTML =
-    `<span class="submodule-bar-note">Git repository${data.branch ? ` · branch <b>${escapeAttr(data.branch)}</b>` : ""} · notes, PDFs and images · read-only here</span>` +
+    `<span class="submodule-bar-note">Git repository${data.branch ? ` · branch <b>${escapeAttr(data.branch)}</b>` : ""} · notes, PDFs and images · edits are saved to the repository</span>` +
     `<span class="submodule-bar-actions">` +
     (data.remote ? `<button type="button" class="btn-tonal" data-copy="${escapeAttr(data.remote)}">Copy HTTPS URL</button>` : "") +
     (data.remote_ssh ? `<button type="button" class="btn-tonal" data-copy="${escapeAttr(data.remote_ssh)}">Copy SSH URL</button>` : "") +

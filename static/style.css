@@ -1461,3 +1461,8 @@ dialog form { display: flex; flex-direction: column; gap: 12px; padding: 20px; m
 .submodule-md h1, .submodule-md h2, .submodule-md h3 { font-family: "IBM Plex Serif", Georgia, serif; font-weight: 600; line-height: 1.3; }
 .submodule-md code, .submodule-md pre { font-family: "IBM Plex Mono", ui-monospace, monospace; }
 .submodule-md pre { overflow-x: auto; }
+.submodule-doc { width: 100%; display: flex; flex-direction: column; gap: 10px; }
+.submodule-doc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.submodule-doc-actions { display: flex; align-items: center; gap: 8px; }
+.submodule-doc-status { font-size: 12px; }
+.submodule-editor { width: 100%; min-height: 60vh; box-sizing: border-box; padding: 12px; resize: vertical; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 13px; line-height: 1.55; }

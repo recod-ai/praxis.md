@@ -19,6 +19,7 @@ turning a folder into a submodule is a deliberate action someone just took,
 not a fire-and-forget background sync.
 """
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -253,3 +254,61 @@ def sync_collaborators(repo_name: str, member_roles: dict[str, str], get_email) 
             _admin_api("DELETE", f"/repos/{SUBMODULES_ORG}/{repo_name}/collaborators/{login}").raise_for_status()
     except httpx.HTTPError as err:
         print(f"submodules: collaborator sync failed for {repo_name}: {err}")
+
+
+def content_version(data: bytes) -> str:
+    """What a file's edit is based on — the editor sends it back with the
+    save, and a save is refused if the file has since changed."""
+    return hashlib.sha256(data).hexdigest()
+
+
+class SubmoduleConflict(SubmoduleError):
+    """The file (or the branch) changed on Forgejo since the editor loaded it."""
+
+
+def commit_file(checkout: Path, repo_name: str, relpath: str, text: str, base_version: str, author: str) -> str:
+    """Saves one edited file as a commit on the repo's default branch, on
+    Forgejo. Brings the checkout up to date first and refuses (SubmoduleConflict)
+    if the file is no longer what the editor started from — nobody's push is
+    silently overwritten, and there is never a force-push (the branch is
+    protected against it anyway). Returns the file's new version. If the push
+    is rejected the local commit is undone, so the checkout still mirrors Forgejo."""
+    branch = sync_checkout(checkout, repo_name, force=True)  # SubmoduleError if Forgejo can't be reached
+    target = checkout / relpath
+    current = target.read_bytes() if target.is_file() else None
+    if current is None or content_version(current) != base_version:
+        raise SubmoduleConflict("This file was changed on the repository since you opened it — close it and open it again.")
+    data = text.encode("utf-8")
+    if data == current:
+        return base_version
+    target.write_bytes(data)
+    who = {
+        "GIT_AUTHOR_NAME": author, "GIT_AUTHOR_EMAIL": f"{author}@praxis.local",
+        "GIT_COMMITTER_NAME": author, "GIT_COMMITTER_EMAIL": f"{author}@praxis.local",
+    }
+    env = {**os.environ, **who, "GIT_TERMINAL_PROMPT": "0"}
+    url = forgejo.authenticated_clone_url(ARCHEION_URL, SUBMODULES_ORG, repo_name, ADMIN_USERNAME, ADMIN_PASSWORD)
+
+    def git(*args, timeout=30):
+        return subprocess.run(["git", "-C", str(checkout), *args], check=True, capture_output=True, timeout=timeout, env=env)
+
+    def scrub(err) -> str:
+        detail = (getattr(err, "stderr", b"") or b"").decode("utf-8", "replace")
+        return detail.replace(ADMIN_PASSWORD, "***").strip() or err.__class__.__name__
+
+    try:
+        git("add", "--", relpath)
+        git("commit", "--quiet", "-m", f"Edit {relpath}")
+    except (subprocess.SubprocessError, OSError) as err:
+        subprocess.run(["git", "-C", str(checkout), "reset", "--hard", "--quiet", "HEAD"], capture_output=True)
+        raise SubmoduleError(f"Could not save to the repository: {scrub(err)}") from err
+    try:
+        git("push", "--quiet", url, f"HEAD:refs/heads/{branch}")
+    except (subprocess.SubprocessError, OSError) as err:
+        # not on Forgejo, so not here either — the checkout goes back to mirroring it
+        subprocess.run(["git", "-C", str(checkout), "reset", "--hard", "--quiet", "HEAD~1"], capture_output=True)
+        if isinstance(err, subprocess.CalledProcessError):
+            raise SubmoduleConflict(f"The repository didn't accept the change: {scrub(err)}") from err
+        raise SubmoduleError(f"Could not save to the repository: {scrub(err)}") from err
+    _last_sync.pop(repo_name, None)
+    return content_version(data)

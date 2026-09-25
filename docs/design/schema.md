@@ -664,8 +664,12 @@ to the default branch on Forgejo (`submodules.sync_checkout`, at most every
 none of those. Files open in the same viewer as attachments; markdown is
 rendered through an allowlist sanitizer (the repo's content is written by
 anyone with push access, unlike a note edited in the app), and relative
-images/links resolve inside the repo. Nothing is ever written to a checkout
-by this app, which is what makes the hard reset on sync safe. Clone URLs are
+images/links resolve inside the repo. A note can be edited in place: saving is a commit
+(authored by the editor, `PUT .../submodule-file`, editors only) pushed to the
+repo on Forgejo — refused with 409 if the file changed there since it was
+opened (the editor sends the version it loaded), never a force-push, and a
+rejected push leaves no local commit. So the checkout only ever holds what's on
+Forgejo, which is what makes the hard reset on sync safe. Clone URLs are
 shown as https and ssh (`PRAXIS_SUBMODULES_SSH_PORT`).
 
 A submodule repo is created **without** any initial file (no README): just

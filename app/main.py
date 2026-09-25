@@ -92,6 +92,12 @@ class RenameRequest(BaseModel):
     filename: str  # basename only, no extension — see _rename_item_file
 
 
+class SubmoduleFileSave(BaseModel):
+    path: str  # submodule folder + path inside the repo, like GET .../submodule-file
+    content: str
+    base: str  # the version (X-Content-Version) the edit started from
+
+
 class FolderRequest(BaseModel):
     path: str  # relative to the notes root, e.g. "meetings" or "meetings/2026"
 
@@ -814,7 +820,32 @@ def _submodule_file_response(scope_dir: Path, raw_path: str) -> FileResponse:
         # opened on its own an SVG could run script — as an <img> it can't,
         # and this makes the direct URL just as inert
         headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    if kind == "md":
+        headers["X-Content-Version"] = submodules.content_version(target.read_bytes())
     return FileResponse(target, media_type=media_type, content_disposition_type="inline", headers=headers)
+
+
+def _save_submodule_file(scope_dir: Path, req: SubmoduleFileSave, acting_user: str) -> dict:
+    """Edits one markdown file of a submodule folder: the change becomes a
+    commit (authored by the person editing) pushed to the repo on Forgejo —
+    the same repo people clone, so it's the same history. Refused with 409 if
+    the file changed there since it was opened."""
+    sm_path, checkout, sub, registry = _resolve_submodule_path(scope_dir, req.path)
+    target = checkout / sub
+    if not sub or _submodule_file_kind(sub) != "md" or target.is_symlink() or not target.is_file() or not target.resolve().is_relative_to(checkout.resolve()):
+        raise HTTPException(404, "Only existing notes (.md) can be edited here.")
+    if len(req.content.encode("utf-8")) > config.MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "This note is too large to save here.")
+    remote = registry[sm_path].get("remote") or ""
+    repo_name = remote.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git") or _submodule_repo_name(scope_dir, sm_path)
+    with git_store.LOCK:
+        try:
+            version = submodules.commit_file(checkout, repo_name, sub, req.content, req.base, acting_user)
+        except submodules.SubmoduleConflict as err:
+            raise HTTPException(409, str(err))
+        except submodules.SubmoduleError as err:
+            raise HTTPException(502, str(err))
+    return {"version": version}
 
 
 async def _save_attachment(scope_dir: Path, raw_path: str, file: UploadFile, acting_user: str) -> dict:
@@ -2064,6 +2095,11 @@ def project_submodule_file(slug: str, path: str, user: str = Depends(require_pro
     return _submodule_file_response(config.project_dir(slug), path)
 
 
+@app.put("/api/projects/{slug}/submodule-file")
+def project_save_submodule_file(slug: str, req: SubmoduleFileSave, user: str = Depends(require_project_editor)):
+    return _save_submodule_file(config.project_dir(slug), req, acting_user=user)
+
+
 @app.post("/api/projects/{slug}/attachments")
 async def project_upload_attachment(
     slug: str, folder: str = Form(""), file: UploadFile = File(...), user: str = Depends(require_project_editor)
@@ -2291,6 +2327,11 @@ def kb_submodule_files(slug: str, folder: str = "", user: str = Depends(require_
 @app.get("/api/knowledge-bases/{slug}/submodule-file")
 def kb_submodule_file(slug: str, path: str, user: str = Depends(require_kb_access)):
     return _submodule_file_response(config.kb_dir(slug), path)
+
+
+@app.put("/api/knowledge-bases/{slug}/submodule-file")
+def kb_save_submodule_file(slug: str, req: SubmoduleFileSave, user: str = Depends(require_kb_editor)):
+    return _save_submodule_file(config.kb_dir(slug), req, acting_user=user)
 
 
 @app.post("/api/knowledge-bases/{slug}/attachments")

@@ -18,7 +18,7 @@ def _git(cwd, *args):
 
 
 def _push_file(bare, tmp_path, name, text):
-    work = tmp_path / f"work-{name.replace('/', '_')}"
+    work = tmp_path / f"work-{len(list(tmp_path.glob('work-*')))}"
     subprocess.run(["git", "clone", "-q", str(bare), str(work)], check=True, capture_output=True)
     (work / name).parent.mkdir(parents=True, exist_ok=True)
     (work / name).write_text(text)
@@ -120,3 +120,62 @@ def test_ssh_clone_url_forms(monkeypatch):
     monkeypatch.setattr(submodules, "SSH_PORT", "2222")
     assert submodules.ssh_clone_url(https) == "ssh://git@archeion.example:2222/praxis-submodules/r.git"
     assert submodules.ssh_clone_url("") == ""
+
+
+def _open_md(client, slug, path):
+    client.get(f"/api/projects/{slug}/submodule-files", params={"folder": "repo"})  # syncs
+    res = client.get(f"/api/projects/{slug}/submodule-file", params={"path": path})
+    return res.text, res.headers["x-content-version"]
+
+
+def _head_of(bare):
+    out = subprocess.run(["git", "log", "-1", "--format=%an|%s"], cwd=bare, check=True, capture_output=True, text=True)
+    return out.stdout.strip()
+
+
+def test_editing_a_note_commits_it_to_the_repository_as_the_editor(tmp_path, monkeypatch):
+    client, slug, bare = _setup(tmp_path, monkeypatch)
+    with client:
+        text, version = _open_md(client, slug, "repo/README.md")
+        assert text == "first"
+        res = client.put(f"/api/projects/{slug}/submodule-file", json={"path": "repo/README.md", "content": "second", "base": version})
+        assert res.status_code == 200
+        assert _head_of(bare) == "owen|Edit README.md"
+        again, new_version = _open_md(client, slug, "repo/README.md")
+        assert again == "second" and new_version == res.json()["version"] != version
+        # the next edit builds on the new version
+        assert client.put(f"/api/projects/{slug}/submodule-file", json={"path": "repo/README.md", "content": "third", "base": new_version}).status_code == 200
+
+
+def test_edit_is_refused_when_the_file_changed_on_the_repository_meanwhile(tmp_path, monkeypatch):
+    client, slug, bare = _setup(tmp_path, monkeypatch)
+    with client:
+        _text, version = _open_md(client, slug, "repo/README.md")
+        _push_file(bare, tmp_path, "README.md", "someone else's edit")
+        res = client.put(f"/api/projects/{slug}/submodule-file", json={"path": "repo/README.md", "content": "mine", "base": version})
+        assert res.status_code == 409
+        assert _head_of(bare).endswith("add README.md")            # nothing of ours was pushed
+        assert _open_md(client, slug, "repo/README.md")[0] == "someone else's edit"
+
+
+def test_rejected_push_leaves_no_local_commit_behind(tmp_path, monkeypatch):
+    client, slug, bare = _setup(tmp_path, monkeypatch)
+    hook = bare / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho 'protected' >&2\nexit 1\n")
+    hook.chmod(0o755)
+    with client:
+        text, version = _open_md(client, slug, "repo/README.md")
+        res = client.put(f"/api/projects/{slug}/submodule-file", json={"path": "repo/README.md", "content": "nope", "base": version})
+        assert res.status_code == 409 and "secret" not in res.text
+        hook.unlink()
+        assert _open_md(client, slug, "repo/README.md")[0] == "first"   # checkout mirrors the repo again
+
+
+def test_only_existing_markdown_notes_can_be_edited(tmp_path, monkeypatch):
+    client, slug, bare = _setup(tmp_path, monkeypatch)
+    _push_file(bare, tmp_path, "fig.png", "png")
+    with client:
+        _open_md(client, slug, "repo/README.md")
+        for path in ("repo/fig.png", "repo/new.md", "repo/../../x.md", "plain/a.md"):
+            res = client.put(f"/api/projects/{slug}/submodule-file", json={"path": path, "content": "x", "base": "0"})
+            assert res.status_code == 404, path
