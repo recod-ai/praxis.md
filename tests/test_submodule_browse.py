@@ -59,23 +59,39 @@ def _setup(tmp_path, monkeypatch):
     return client, slug, bare
 
 
-def test_files_pushed_to_forgejo_show_up_and_link_to_it(tmp_path, monkeypatch):
+def test_only_notes_pdfs_and_images_are_listed_and_pushes_show_up(tmp_path, monkeypatch):
     client, slug, bare = _setup(tmp_path, monkeypatch)
     with client:
         first = client.get(f"/api/projects/{slug}/submodule-files", params={"folder": "repo"}).json()
-        assert [e["name"] for e in first["entries"]] == ["README.md"]
+        assert [(e["kind"], e["name"]) for e in first["entries"]] == [("md", "README.md")]
         assert first["sync_error"] is None and first["branch"] == "main"
 
         _push_file(bare, tmp_path, "notes/paper.md", "pushed from archeion")
+        _push_file(bare, tmp_path, "src/main.py", "print(1)")          # hidden: not a note/pdf/image
+        _push_file(bare, tmp_path, "fig/plot.png", "png")
+        _push_file(bare, tmp_path, "data.csv", "a,b")                   # hidden
         second = client.get(f"/api/projects/{slug}/submodule-files", params={"folder": "repo"}).json()
-        names = [(e["kind"], e["name"]) for e in second["entries"]]
-        assert names == [("dir", "notes"), ("file", "README.md")]  # dirs first
-        notes = next(e for e in second["entries"] if e["name"] == "notes")
-        assert notes["web_url"] == "https://archeion.example/praxis-submodules/project-x-repo/src/branch/main/notes"
-
+        assert [(e["kind"], e["name"]) for e in second["entries"]] == [
+            ("dir", "fig"), ("dir", "notes"), ("md", "README.md"),      # src/ has nothing to show, so it isn't listed
+        ]
         inner = client.get(f"/api/projects/{slug}/submodule-files", params={"folder": "repo/notes"}).json()
-        assert [e["name"] for e in inner["entries"]] == ["paper.md"]
-        assert inner["entries"][0]["web_url"].endswith("/src/branch/main/notes/paper.md")
+        assert [(e["kind"], e["name"]) for e in inner["entries"]] == [("md", "paper.md")]
+
+
+def test_files_are_served_inline_and_only_the_viewable_kinds(tmp_path, monkeypatch):
+    client, slug, bare = _setup(tmp_path, monkeypatch)
+    _push_file(bare, tmp_path, "notes/paper.md", "# hello")
+    _push_file(bare, tmp_path, "x.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>")
+    _push_file(bare, tmp_path, "src/main.py", "print(1)")
+    with client:
+        client.get(f"/api/projects/{slug}/submodule-files", params={"folder": "repo"})  # syncs
+        md = client.get(f"/api/projects/{slug}/submodule-file", params={"path": "repo/notes/paper.md"})
+        assert md.status_code == 200 and md.text == "# hello" and md.headers["content-type"].startswith("text/markdown")
+        svg = client.get(f"/api/projects/{slug}/submodule-file", params={"path": "repo/x.svg"})
+        assert "sandbox" in svg.headers["content-security-policy"] and svg.headers["x-content-type-options"] == "nosniff"
+        assert client.get(f"/api/projects/{slug}/submodule-file", params={"path": "repo/src/main.py"}).status_code == 404
+        assert client.get(f"/api/projects/{slug}/submodule-file", params={"path": "repo/../../../etc/passwd"}).status_code == 404
+        assert client.get(f"/api/projects/{slug}/submodule-file", params={"path": "plain/notes.md"}).status_code == 404
 
 
 def test_unreachable_forgejo_still_lists_the_last_checkout(tmp_path, monkeypatch):

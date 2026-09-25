@@ -713,13 +713,33 @@ def _list_attachments(scope_dir: Path, raw_path: str) -> list[dict]:
     ]
 
 
-def _list_submodule_files(scope_dir: Path, raw_path: str) -> dict:
-    """The contents of a submodule folder (or a directory inside it), read
-    from its local checkout after bringing that up to date with what's on
-    Forgejo — so what was pushed straight to archeion shows up here. Read-only:
-    the listing links to Forgejo for viewing a file, praxis.md is not a git
-    client. If Forgejo can't be reached the last checkout is still listed,
-    with `sync_error` saying why it may be stale."""
+# What a submodule folder shows inside praxis.md: notes, PDFs and images.
+# Anything else in the repo (code, data, …) is hidden here, not deleted.
+_SUBMODULE_VIEWABLE = {
+    ".md": "md", ".markdown": "md", ".pdf": "pdf",
+    ".png": "image", ".jpg": "image", ".jpeg": "image", ".gif": "image", ".webp": "image", ".svg": "image",
+}
+
+
+def _submodule_file_kind(name: str) -> str | None:
+    return _SUBMODULE_VIEWABLE.get(Path(name).suffix.lower())
+
+
+def _has_viewable_file(directory: Path) -> bool:
+    """Whether anything praxis.md would show lives under this directory — an
+    empty-of-notes folder (say `src/`) isn't listed at all."""
+    for dirpath, dirnames, filenames in os.walk(directory):
+        dirnames[:] = [d for d in dirnames if d != ".git" and not (Path(dirpath) / d).is_symlink()]
+        if any(_submodule_file_kind(f) and not (Path(dirpath) / f).is_symlink() for f in filenames):
+            return True
+    return False
+
+
+def _resolve_submodule_path(scope_dir: Path, raw_path: str) -> tuple[str, Path, str, dict]:
+    """(submodule folder path, its checkout, the path inside the repo, the
+    scope's submodule registry) for a folder/file path that starts inside a
+    submodule folder — 404 otherwise. `..` segments are dropped, and the
+    caller still has to check the final path stays inside the checkout."""
     parts = [p for p in raw_path.split("/") if p and p not in (".", "..")]
     content_dir, _git_root = config.resolve_scope(scope_dir)
     root = _notes_root(content_dir)
@@ -727,10 +747,19 @@ def _list_submodule_files(scope_dir: Path, raw_path: str) -> dict:
     sm_path = next((k for k in registry if parts[: len(k.split("/"))] == k.split("/")), None)
     if not sm_path:
         raise HTTPException(404, "This isn't a submodule folder.")
-    sub = "/".join(parts[len(sm_path.split("/")):])
     checkout = root / sm_path
     if not (checkout / ".git").exists():
         raise HTTPException(404, "This submodule isn't checked out on the server.")
+    return sm_path, checkout, "/".join(parts[len(sm_path.split("/")):]), registry
+
+
+def _list_submodule_files(scope_dir: Path, raw_path: str) -> dict:
+    """The notes, PDFs and images of a submodule folder (or of a directory
+    inside it), read from its local checkout after bringing that up to date
+    with what's on Forgejo — so what was pushed straight to archeion shows up
+    here. Read-only. If Forgejo can't be reached the last checkout is still
+    listed, with `sync_error` saying why it may be stale."""
+    sm_path, checkout, sub, registry = _resolve_submodule_path(scope_dir, raw_path)
     # the repo's real name is whatever the recorded clone URL says — recomputing
     # it from the slug would stop matching if the project were ever renamed
     remote = registry[sm_path].get("remote") or ""
@@ -750,23 +779,42 @@ def _list_submodule_files(scope_dir: Path, raw_path: str) -> dict:
     for child in sorted(target.iterdir(), key=lambda c: (not c.is_dir(), c.name.lower())):
         if child.name == ".git" or child.is_symlink():
             continue
-        rel = f"{sub}/{child.name}" if sub else child.name
-        entries.append({
-            "name": child.name,
-            "kind": "dir" if child.is_dir() else "file",
-            "size": child.stat().st_size if child.is_file() else None,
-            "web_url": submodules.web_url(repo_name, branch, rel) if branch else "",
-        })
+        if child.is_dir():
+            if _has_viewable_file(child):
+                entries.append({"name": child.name, "kind": "dir", "size": None})
+            continue
+        kind = _submodule_file_kind(child.name)
+        if kind:
+            entries.append({"name": child.name, "kind": kind, "size": child.stat().st_size})
     return {
         "submodule": sm_path,
         "subpath": sub,
         "remote": remote,
         "remote_ssh": submodules.ssh_clone_url(remote),
-        "web_url": submodules.web_url(repo_name, branch, sub) if branch else "",
         "branch": branch,
         "sync_error": sync_error,
         "entries": entries,
     }
+
+
+def _submodule_file_response(scope_dir: Path, raw_path: str) -> FileResponse:
+    """One note/PDF/image out of a submodule folder's checkout, for the viewer
+    inside praxis.md. Only the kinds listed above are ever served, and never
+    anything outside the checkout (or through a symlink)."""
+    sm_path, checkout, sub, _registry = _resolve_submodule_path(scope_dir, raw_path)
+    kind = _submodule_file_kind(sub)
+    target = checkout / sub
+    if not sub or not kind or target.is_symlink() or not target.is_file() or not target.resolve().is_relative_to(checkout.resolve()):
+        raise HTTPException(404, "File not found.")
+    if target.stat().st_size > config.MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "This file is too large to open here.")
+    media_type = "text/markdown; charset=utf-8" if kind == "md" else (mimetypes.guess_type(target.name)[0] or "application/octet-stream")
+    headers = {"X-Content-Type-Options": "nosniff"}
+    if target.suffix.lower() == ".svg":
+        # opened on its own an SVG could run script — as an <img> it can't,
+        # and this makes the direct URL just as inert
+        headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    return FileResponse(target, media_type=media_type, content_disposition_type="inline", headers=headers)
 
 
 async def _save_attachment(scope_dir: Path, raw_path: str, file: UploadFile, acting_user: str) -> dict:
@@ -2011,6 +2059,11 @@ def project_submodule_files(slug: str, folder: str = "", user: str = Depends(req
     return _list_submodule_files(config.project_dir(slug), folder)
 
 
+@app.get("/api/projects/{slug}/submodule-file")
+def project_submodule_file(slug: str, path: str, user: str = Depends(require_project_access)):
+    return _submodule_file_response(config.project_dir(slug), path)
+
+
 @app.post("/api/projects/{slug}/attachments")
 async def project_upload_attachment(
     slug: str, folder: str = Form(""), file: UploadFile = File(...), user: str = Depends(require_project_editor)
@@ -2233,6 +2286,11 @@ def kb_list_attachments(slug: str, folder: str = "", user: str = Depends(require
 @app.get("/api/knowledge-bases/{slug}/submodule-files")
 def kb_submodule_files(slug: str, folder: str = "", user: str = Depends(require_kb_access)):
     return _list_submodule_files(config.kb_dir(slug), folder)
+
+
+@app.get("/api/knowledge-bases/{slug}/submodule-file")
+def kb_submodule_file(slug: str, path: str, user: str = Depends(require_kb_access)):
+    return _submodule_file_response(config.kb_dir(slug), path)
 
 
 @app.post("/api/knowledge-bases/{slug}/attachments")

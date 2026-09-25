@@ -526,7 +526,7 @@ const historyList = document.getElementById("history-list");
 const historyStatus = document.getElementById("history-status");
 const historyCloseBtn = document.getElementById("history-close");
 
-function renderMarkdownWithMath(source) {
+function renderMarkdownWithMath(source, sanitize) {
   const mathBlocks = [];
   const stash = (expr, displayMode) => {
     mathBlocks.push({ expr, displayMode });
@@ -536,6 +536,10 @@ function renderMarkdownWithMath(source) {
   text = text.replace(/\$([^$\n]+?)\$/g, (_, expr) => stash(expr, false));
 
   let html = marked.parse(text);
+  // notes are written by the user in the editor; a file that came from a git
+  // repo (anyone with push access) is untrusted, so it's cleaned before the
+  // math — whose output we generate ourselves — goes in
+  if (sanitize) html = sanitize(html);
 
   html = html.replace(/@@MATH(\d+)@@/g, (_, idx) => {
     const { expr, displayMode } = mathBlocks[Number(idx)];
@@ -3415,6 +3419,116 @@ function formatBytes(n) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+let activeSubmodule = ""; // path of the submodule folder being browsed (see renderSubmoduleBrowser)
+
+function submoduleFileUrl(repoPath) {
+  const base = scope.type === "project" ? `/api/projects/${scope.slug}/submodule-file` : `/api/knowledge-bases/${scope.slug}/submodule-file`;
+  return `${base}?path=${encodeURIComponent(`${activeSubmodule}/${repoPath}`)}`;
+}
+
+function submoduleKindFor(name) {
+  const ext = (name.split(".").pop() || "").toLowerCase();
+  if (ext === "md" || ext === "markdown") return "md";
+  if (ext === "pdf") return "pdf";
+  if (["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext)) return "image";
+  return null;
+}
+
+// Allowlist cleaner for markdown that came out of a git repo: only ordinary
+// document tags survive, with only the attributes a document needs, and links
+// and images only to http(s)/relative/mailto (images also to inline pictures)
+// — no script, no event handlers, no javascript: URLs, no iframes or forms.
+const SAFE_TAGS = new Set(["A", "P", "BR", "HR", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "LI", "BLOCKQUOTE", "PRE", "CODE", "EM", "STRONG", "DEL", "S", "B", "I", "U", "SUP", "SUB", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "IMG", "SPAN", "DIV", "INPUT", "DETAILS", "SUMMARY", "KBD"]);
+const SAFE_ATTRS = new Set(["href", "src", "alt", "title", "colspan", "rowspan", "align", "start", "type", "checked", "disabled"]);
+
+function sanitizeRepoHtml(html, fileDir) {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  const resolveRepoPath = (ref) => {
+    // a reference relative to the file's own directory → a path inside the repo
+    try {
+      const u = new URL(ref, `http://x/${fileDir ? fileDir + "/" : ""}`);
+      if (u.origin !== "http://x") return null;
+      return decodeURIComponent(u.pathname.replace(/^\//, ""));
+    } catch {
+      return null;
+    }
+  };
+  const walk = (node) => {
+    for (const el of [...node.children]) {
+      if (!SAFE_TAGS.has(el.tagName)) {
+        if (["SCRIPT", "STYLE", "IFRAME", "OBJECT", "EMBED", "FORM", "LINK", "META", "SVG", "MATH"].includes(el.tagName)) el.remove();
+        else { walk(el); el.replaceWith(...el.childNodes); }
+        continue;
+      }
+      for (const attr of [...el.attributes]) {
+        if (!SAFE_ATTRS.has(attr.name)) el.removeAttribute(attr.name);
+      }
+      if (el.tagName === "INPUT" && el.getAttribute("type") !== "checkbox") { el.remove(); continue; }
+      if (el.tagName === "IMG") {
+        const src = el.getAttribute("src") || "";
+        if (/^https?:\/\//i.test(src)) { /* remote picture, as in any note */ }
+        else if (/^data:image\/(png|jpeg|gif|webp);/i.test(src)) { /* inline picture */ }
+        else if (!/^[a-z][a-z0-9+.-]*:/i.test(src) && resolveRepoPath(src) !== null) el.setAttribute("src", submoduleFileUrl(resolveRepoPath(src)));
+        else el.removeAttribute("src");
+      }
+      if (el.tagName === "A") {
+        const href = el.getAttribute("href") || "";
+        if (/^https?:\/\//i.test(href) || /^mailto:/i.test(href)) {
+          el.setAttribute("target", "_blank");
+          el.setAttribute("rel", "noopener noreferrer");
+        } else if (href.startsWith("#")) {
+          el.removeAttribute("href");
+        } else if (!/^[a-z][a-z0-9+.-]*:/i.test(href) && resolveRepoPath(href.split("#")[0]) !== null) {
+          el.dataset.repoPath = resolveRepoPath(href.split("#")[0]);
+          el.setAttribute("href", "#");
+        } else {
+          el.removeAttribute("href");
+        }
+      }
+      walk(el);
+    }
+  };
+  walk(tpl.content);
+  const box = document.createElement("div");
+  box.appendChild(tpl.content);
+  return box.innerHTML;
+}
+
+// Opens one file of the submodule in the same viewer dialog attachments use.
+async function openSubmoduleFile(repoPath) {
+  const kind = submoduleKindFor(repoPath);
+  const url = submoduleFileUrl(repoPath);
+  const name = repoPath.split("/").pop();
+  if (kind === "pdf") {
+    attachmentViewerBody.innerHTML = `<iframe src="${url}" title="${escapeAttr(name)}"></iframe>`;
+  } else if (kind === "image") {
+    attachmentViewerBody.innerHTML = `<img src="${url}" alt="${escapeAttr(name)}" />`;
+  } else if (kind === "md") {
+    const res = await fetch(url);
+    if (!res.ok) {
+      showToast((await res.json().catch(() => ({}))).detail || "Could not open this file.", "error");
+      return;
+    }
+    const dir = repoPath.includes("/") ? repoPath.slice(0, repoPath.lastIndexOf("/")) : "";
+    const box = document.createElement("div");
+    box.className = "submodule-md preview-body";
+    box.innerHTML = renderMarkdownWithMath(await res.text(), (html) => sanitizeRepoHtml(html, dir));
+    // a link to another note/pdf/image in the same repo opens it in place
+    box.addEventListener("click", (e) => {
+      const a = e.target.closest("a[data-repo-path]");
+      if (!a) return;
+      e.preventDefault();
+      if (submoduleKindFor(a.dataset.repoPath)) openSubmoduleFile(a.dataset.repoPath);
+    });
+    attachmentViewerBody.replaceChildren(box);
+  } else {
+    return;
+  }
+  attachmentViewerBody.classList.toggle("is-document", kind === "md");
+  if (!attachmentViewerDialog.open) attachmentViewerDialog.showModal();
+}
+
 async function renderSubmoduleBrowser(container) {
   container.innerHTML = '<p class="muted">Loading…</p>';
   renderNotesBreadcrumb();
@@ -3424,19 +3538,18 @@ async function renderSubmoduleBrowser(container) {
     return;
   }
   const data = await res.json();
+  activeSubmodule = data.submodule;
   container.innerHTML = "";
 
   const bar = document.createElement("div");
   bar.className = "submodule-bar";
   bar.innerHTML =
-    `<span class="submodule-bar-note">Git repository on archeion${data.branch ? ` · branch <b>${escapeAttr(data.branch)}</b>` : ""} · read-only here</span>` +
+    `<span class="submodule-bar-note">Git repository${data.branch ? ` · branch <b>${escapeAttr(data.branch)}</b>` : ""} · notes, PDFs and images · read-only here</span>` +
     `<span class="submodule-bar-actions">` +
     (data.remote ? `<button type="button" class="btn-tonal" data-copy="${escapeAttr(data.remote)}">Copy HTTPS URL</button>` : "") +
     (data.remote_ssh ? `<button type="button" class="btn-tonal" data-copy="${escapeAttr(data.remote_ssh)}">Copy SSH URL</button>` : "") +
-    (data.web_url ? `<button type="button" class="btn-tonal" data-open="${escapeAttr(data.web_url)}">Open in archeion</button>` : "") +
     `</span>`;
   for (const b of bar.querySelectorAll("button[data-copy]")) b.addEventListener("click", () => copyText(b.dataset.copy, "Clone URL"));
-  for (const b of bar.querySelectorAll("button[data-open]")) b.addEventListener("click", () => window.open(b.dataset.open, "_blank", "noopener"));
   container.appendChild(bar);
   if (data.sync_error) {
     const warn = document.createElement("p");
@@ -3451,23 +3564,23 @@ async function renderSubmoduleBrowser(container) {
   if (!data.entries.length) {
     const empty = document.createElement("div");
     empty.className = "notes-table-row";
-    empty.innerHTML = '<span class="notes-name-cell muted">This folder is empty.</span><span></span><span></span>';
+    empty.innerHTML = '<span class="notes-name-cell muted">No notes, PDFs or images here yet.</span><span></span><span></span>';
     table.appendChild(empty);
   }
+  const ICONS = { dir: "folder", md: "description", pdf: "picture_as_pdf", image: "image" };
   for (const e of data.entries) {
     const row = document.createElement("div");
     row.className = "notes-table-row";
-    const icon = e.kind === "dir" ? "folder" : "draft";
     row.innerHTML =
-      `<span class="notes-name-cell"><span class="material-symbols-outlined icon-inline" aria-hidden="true">${icon}</span> ${escapeAttr(e.name)}</span><span></span><span>${formatBytes(e.size)}</span>`;
-    if (e.kind === "dir") {
-      row.addEventListener("click", () => {
+      `<span class="notes-name-cell"><span class="material-symbols-outlined icon-inline" aria-hidden="true">${ICONS[e.kind]}</span> ${escapeAttr(e.name)}</span><span></span><span>${formatBytes(e.size)}</span>`;
+    row.addEventListener("click", () => {
+      if (e.kind === "dir") {
         currentNoteFolder = `${currentNoteFolder}/${e.name}`;
         renderCurrentView();
-      });
-    } else if (e.web_url) {
-      row.addEventListener("click", () => window.open(e.web_url, "_blank", "noopener"));
-    }
+      } else {
+        openSubmoduleFile(data.subpath ? `${data.subpath}/${e.name}` : e.name);
+      }
+    });
     table.appendChild(row);
   }
   container.appendChild(table);

@@ -20,7 +20,9 @@ not a fire-and-forget background sync.
 """
 
 import os
+import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -68,6 +70,25 @@ def _admin_api(method: str, path: str, **kw) -> httpx.Response:
     return forgejo.api(ARCHEION_URL, method, path, (ADMIN_USERNAME, ADMIN_PASSWORD), **kw)
 
 
+def _seed_empty_repo(admin_url: str, branch: str) -> None:
+    """One empty commit, no files — before the branch protection below, so the
+    branch is created by a plain push."""
+    tmp = Path(tempfile.mkdtemp(prefix="praxis-seed-"))
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        for cmd in (
+            ["git", "init", "-q", "-b", branch],
+            ["git", "-c", "user.name=praxis.md", "-c", "user.email=praxis@praxis.local", "commit", "-q", "--allow-empty", "-m", "Initial commit"],
+            ["git", "push", "-q", admin_url, f"HEAD:refs/heads/{branch}"],
+        ):
+            subprocess.run(cmd, cwd=tmp, check=True, capture_output=True, timeout=30, env=env)
+    except (subprocess.SubprocessError, OSError) as err:
+        detail = (getattr(err, "stderr", b"") or b"").decode("utf-8", "replace").replace(ADMIN_PASSWORD, "***").strip()
+        raise SubmoduleError(f"Could not create the first commit of the submodule repo: {detail or err}") from err
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def create_submodule_repo(repo_name: str) -> str:
     """Creates the repo (private, under SUBMODULES_ORG, idempotent — a
     retry after a partial failure won't create a duplicate) and locks its
@@ -80,9 +101,11 @@ def create_submodule_repo(repo_name: str) -> str:
     _require_configured()
     try:
         res = _admin_api("GET", f"/repos/{SUBMODULES_ORG}/{repo_name}")
-        if res.status_code == 200:
-            branch = res.json().get("default_branch") or "main"
-        else:
+        if res.status_code != 200:
+            # No auto_init: a new repo must not start with a README (or any
+            # other file nobody chose). It gets one empty commit instead, see
+            # _seed_empty_repo — `git submodule add` refuses a repo with no
+            # commit at all.
             res = _admin_api(
                 "POST",
                 f"/orgs/{SUBMODULES_ORG}/repos",
@@ -90,11 +113,15 @@ def create_submodule_repo(repo_name: str) -> str:
                     "name": repo_name,
                     "description": "praxis.md — submodule folder (a real, writable git repo)",
                     "private": True,
-                    "auto_init": True,
+                    "auto_init": False,
+                    "default_branch": "main",
                 },
             )
             res.raise_for_status()
-            branch = res.json().get("default_branch") or "main"
+        info = res.json()
+        branch = info.get("default_branch") or "main"
+        if info.get("empty", False):
+            _seed_empty_repo(forgejo.authenticated_clone_url(ARCHEION_URL, SUBMODULES_ORG, repo_name, ADMIN_USERNAME, ADMIN_PASSWORD), branch)
 
         # No force-push, no branch deletion — the one hard requirement for
         # a submodule folder (docs/design/schema.md): praxis.md's own

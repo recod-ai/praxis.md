@@ -653,10 +653,23 @@ outright rather than allowed to half-work.
 **A submodule's own contents are invisible to this app's index and
 folder tree** — `storage.all_files` and `_list_folders` both stop at any
 directory containing a `.git` entry (a submodule's checkout always has
-one), so a student's own `README.md` or nested directories inside their
-submodule never get scanned as if they were praxis.md items. Browsing into
-a submodule folder shows its clone URL and instructions, not a file
-browser — this app doesn't reimplement a git hosting UI.
+one), so files inside a submodule never get scanned as if they were
+praxis.md items (no ids, no frontmatter, no search).
+
+**Browsing one is a separate, read-only view** (`GET .../submodule-files`,
+`.../submodule-file`): opening the folder first brings its local checkout up
+to the default branch on Forgejo (`submodules.sync_checkout`, at most every
+15 s — pushes made straight to archeion show up), then lists only notes
+(`.md`), PDFs and images; everything else is hidden, as are directories with
+none of those. Files open in the same viewer as attachments; markdown is
+rendered through an allowlist sanitizer (the repo's content is written by
+anyone with push access, unlike a note edited in the app), and relative
+images/links resolve inside the repo. Nothing is ever written to a checkout
+by this app, which is what makes the hard reset on sync safe. Clone URLs are
+shown as https and ssh (`PRAXIS_SUBMODULES_SSH_PORT`).
+
+A submodule repo is created **without** any initial file (no README): just
+one empty commit, because `git submodule add` refuses a repo with none.
 
 ## Task views
 
