@@ -47,7 +47,7 @@ PUBLIC_URL = os.environ.get("PRAXIS_SUBMODULES_PUBLIC_URL", "").rstrip("/")
 SSH_PORT = os.environ.get("PRAXIS_SUBMODULES_SSH_PORT", "22").strip() or "22"
 # how long a fetched checkout is trusted before the next listing asks the
 # remote again — pushes made straight to Forgejo show up within this window
-SYNC_INTERVAL_SECONDS = 15
+SYNC_INTERVAL_SECONDS = float(os.environ.get("PRAXIS_SUBMODULES_SYNC_SECONDS", "15"))
 
 
 class SubmoduleError(Exception):

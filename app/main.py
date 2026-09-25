@@ -759,6 +759,14 @@ def _resolve_submodule_path(scope_dir: Path, raw_path: str) -> tuple[str, Path, 
     return sm_path, checkout, "/".join(parts[len(sm_path.split("/")):]), registry
 
 
+def _recorded_repo_name(scope_dir: Path, sm_path: str, registry: dict) -> str:
+    """The repo's real name is whatever the recorded clone URL says —
+    recomputing it from the slug would stop matching if the project were
+    ever renamed."""
+    remote = registry[sm_path].get("remote") or ""
+    return remote.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git") or _submodule_repo_name(scope_dir, sm_path)
+
+
 def _list_submodule_files(scope_dir: Path, raw_path: str) -> dict:
     """The notes, PDFs and images of a submodule folder (or of a directory
     inside it), read from its local checkout after bringing that up to date
@@ -766,10 +774,8 @@ def _list_submodule_files(scope_dir: Path, raw_path: str) -> dict:
     here. Read-only. If Forgejo can't be reached the last checkout is still
     listed, with `sync_error` saying why it may be stale."""
     sm_path, checkout, sub, registry = _resolve_submodule_path(scope_dir, raw_path)
-    # the repo's real name is whatever the recorded clone URL says — recomputing
-    # it from the slug would stop matching if the project were ever renamed
     remote = registry[sm_path].get("remote") or ""
-    repo_name = remote.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git") or _submodule_repo_name(scope_dir, sm_path)
+    repo_name = _recorded_repo_name(scope_dir, sm_path, registry)
 
     branch, sync_error = "", None
     with git_store.LOCK:
@@ -807,8 +813,15 @@ def _submodule_file_response(scope_dir: Path, raw_path: str) -> FileResponse:
     """One note/PDF/image out of a submodule folder's checkout, for the viewer
     inside praxis.md. Only the kinds listed above are ever served, and never
     anything outside the checkout (or through a symlink)."""
-    sm_path, checkout, sub, _registry = _resolve_submodule_path(scope_dir, raw_path)
+    sm_path, checkout, sub, registry = _resolve_submodule_path(scope_dir, raw_path)
     kind = _submodule_file_kind(sub)
+    if kind == "md":
+        # a note is about to be opened (maybe for editing): don't hand out a copy older than the repo — best effort, the last checkout is still served if Forgejo can't be reached
+        with git_store.LOCK:
+            try:
+                submodules.sync_checkout(checkout, _recorded_repo_name(scope_dir, sm_path, registry))
+            except submodules.SubmoduleError:
+                pass
     target = checkout / sub
     if not sub or not kind or target.is_symlink() or not target.is_file() or not target.resolve().is_relative_to(checkout.resolve()):
         raise HTTPException(404, "File not found.")
@@ -836,8 +849,7 @@ def _save_submodule_file(scope_dir: Path, req: SubmoduleFileSave, acting_user: s
         raise HTTPException(404, "Only existing notes (.md) can be edited here.")
     if len(req.content.encode("utf-8")) > config.MAX_UPLOAD_BYTES:
         raise HTTPException(413, "This note is too large to save here.")
-    remote = registry[sm_path].get("remote") or ""
-    repo_name = remote.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git") or _submodule_repo_name(scope_dir, sm_path)
+    repo_name = _recorded_repo_name(scope_dir, sm_path, registry)
     with git_store.LOCK:
         try:
             version = submodules.commit_file(checkout, repo_name, sub, req.content, req.base, acting_user)

@@ -661,10 +661,12 @@ praxis.md items (no ids, no frontmatter, no search).
 to the default branch on Forgejo (`submodules.sync_checkout`, at most every
 15 s — pushes made straight to archeion show up), then lists only notes
 (`.md`), PDFs and images; everything else is hidden, as are directories with
-none of those. Files open in the same viewer as attachments; markdown is
-rendered through an allowlist sanitizer (the repo's content is written by
-anyone with push access, unlike a note edited in the app), and relative
-images/links resolve inside the repo. A note can be edited in place: saving is a commit
+none of those. PDFs and images open in the same viewer as attachments. A note (`.md`) opens
+in the regular note editor (CodeMirror, preview, read mode) in a "repo file"
+mode: no item header/ownership/history, no autosave, and its preview goes
+through an allowlist sanitizer (the repo's content is written by anyone with
+push access, unlike a note edited in the app) with relative images/links
+resolved inside the repo. Saving a note is a commit
 (authored by the editor, `PUT .../submodule-file`, editors only) pushed to the
 repo on Forgejo — refused with 409 if the file changed there since it was
 opened (the editor sends the version it loaded), never a force-push, and a

@@ -464,6 +464,9 @@ let contentFilter = null; // "tasks" | "knowledge" — which sub-section of the 
 let activeNav = "home"; // "home" | "project-tasks:<slug>" | "project-knowledge:<slug>" | "kb-knowledge:<slug>" | "kb-settings:<slug>"
 let itemsCache = [];
 let currentId = null;
+// While the editor dialog holds a note of a submodule's git repo instead of a
+// praxis.md item: {path (inside the repo), version, dirty, hidden (controls to restore)}. See openRepoFile.
+let repoFile = null;
 let currentVersion = null; // the body's blob version last seen from the server — sent back on save so a concurrent edit can be merged instead of overwritten, see saveCurrentItem
 let currentPermissions = null; // the open item's server-computed permissions (see _get_item) — used by the history panel's Restore button
 let currentView = "home"; // "home" | "list" | "kanban" | "notes-list" | "notes-grid" | "members"
@@ -564,6 +567,12 @@ function linkifyReferences(html) {
 }
 
 function renderPreview() {
+  if (repoFile) {
+    // a file from a git repo: sanitized (anyone with push access wrote it), and its relative images/links resolve inside the repo
+    const dir = repoFile.path.includes("/") ? repoFile.path.slice(0, repoFile.path.lastIndexOf("/")) : "";
+    preview.innerHTML = renderMarkdownWithMath(cm.getValue() || "", (html) => sanitizeRepoHtml(html, dir));
+    return;
+  }
   preview.innerHTML = linkifyReferences(renderMarkdownWithMath(cm.getValue() || ""));
 }
 
@@ -782,6 +791,11 @@ async function saveCurrentItem() {
 editorDialog.addEventListener("close", () => {
   if (autosaveTimer) saveCurrentItem();
   stopPresence();
+  leaveRepoFileMode();
+});
+// Escape would drop unsaved repo-file edits without asking
+editorDialog.addEventListener("cancel", (e) => {
+  if (repoFile && repoFile.dirty && !confirm("Discard your unsaved changes to this note?")) e.preventDefault();
 });
 
 // --- real-time: presence + live updates (SSE) ---
@@ -960,6 +974,13 @@ closeOnBackdropClick(historyDialog);
 cm.on("change", (instance, changeObj) => {
   renderPreview();
   if (changeObj.origin === "setValue") return; // openItem() loading content, not a real edit
+  if (repoFile) {
+    // no autosave here: every save is a commit on the repository
+    repoFile.dirty = true;
+    saveStatus.style.color = "var(--on-surface-variant)";
+    saveStatus.textContent = "Unsaved changes — Save commits to the repository";
+    return;
+  }
   // reset color explicitly — otherwise this neutral status can render in
   // whatever color a *previous* save cycle left behind (e.g. still red from
   // an earlier failed save), misreporting the current state as an error
@@ -976,7 +997,7 @@ function setReadMode(isReadMode) {
   // the header (owner/status/tags/assigned_to/parent) is only ever shown —
   // and editable — while reading; it's hidden while editing the body, since
   // it's no longer part of the raw text you're editing there at all
-  headerPanel.hidden = !isReadMode;
+  headerPanel.hidden = !isReadMode || !!repoFile; // a repo file has no item header
   // icon shows the destination of the click, same as the old label did
   // ("Edit" while reading, "Read mode" while editing)
   const label = isReadMode ? "Switch to edit mode" : "Switch to read mode";
@@ -1007,7 +1028,10 @@ fullscreenBtn.addEventListener("click", () => {
   setFullscreen(!editorDialog.classList.contains("fullscreen"));
 });
 
-document.getElementById("editor-close").addEventListener("click", () => editorDialog.close());
+document.getElementById("editor-close").addEventListener("click", () => {
+  if (repoFile && repoFile.dirty && !confirm("Discard your unsaved changes to this note?")) return;
+  editorDialog.close();
+});
 
 // --- header panel / content split: draggable, remembered per browser ---
 // Same #editor-body layout for both tasks and notes, so one resizer covers
@@ -1459,7 +1483,7 @@ async function openItem(id) {
   startPresence(id);
 }
 
-saveBtn.addEventListener("click", saveCurrentItem);
+saveBtn.addEventListener("click", () => (repoFile ? saveRepoFile() : saveCurrentItem()));
 
 // --- nav tree (Home / Projects / Note Bases, ClickUp-style) ---
 
@@ -3505,88 +3529,108 @@ async function openSubmoduleFile(repoPath) {
   } else if (kind === "image") {
     attachmentViewerBody.innerHTML = `<img src="${url}" alt="${escapeAttr(name)}" />`;
   } else if (kind === "md") {
-    const res = await fetch(url);
-    if (!res.ok) {
-      showToast((await res.json().catch(() => ({}))).detail || "Could not open this file.", "error");
-      return;
-    }
-    showSubmoduleMarkdown(repoPath, await res.text(), res.headers.get("X-Content-Version") || "");
+    return openRepoFile(repoPath);
   } else {
     return;
   }
-  attachmentViewerBody.classList.toggle("is-document", kind === "md");
+  attachmentViewerBody.classList.remove("is-document");
   if (!attachmentViewerDialog.open) attachmentViewerDialog.showModal();
 }
 
-// A markdown file of the repo, rendered — with an Edit button for anyone who
-// can edit here. Saving makes a commit on the repository itself (server side).
-function showSubmoduleMarkdown(repoPath, text, version) {
-  const dir = repoPath.includes("/") ? repoPath.slice(0, repoPath.lastIndexOf("/")) : "";
-  const wrap = document.createElement("div");
-  wrap.className = "submodule-doc";
-  const head = document.createElement("div");
-  head.className = "submodule-doc-head";
-  head.innerHTML = `<span class="muted">${escapeAttr(repoPath)}</span>`;
-  if (currentRoleForScope() !== "guest") {
-    const editBtn = document.createElement("button");
-    editBtn.type = "button";
-    editBtn.className = "btn-tonal";
-    editBtn.textContent = "Edit";
-    editBtn.addEventListener("click", () => editSubmoduleMarkdown(repoPath, text, version));
-    head.appendChild(editBtn);
+// --- a markdown file of a submodule's repo, in the same editor as any note ---
+// (CodeMirror, preview, read mode, fullscreen). What's different: no item
+// header/ownership/history, no autosave — Save makes a commit on the repository
+// itself (server side, PUT .../submodule-file), refused if the file changed there.
+
+function submoduleFileBase() {
+  return scope.type === "project" ? `/api/projects/${scope.slug}/submodule-file` : `/api/knowledge-bases/${scope.slug}/submodule-file`;
+}
+
+function leaveRepoFileMode() {
+  if (!repoFile) return;
+  for (const [el, wasHidden] of repoFile.hidden) el.hidden = wasHidden;
+  repoFile = null;
+}
+
+async function openRepoFile(repoPath) {
+  if (repoFile && repoFile.dirty && !confirm("Discard your unsaved changes to this note?")) return;
+  const res = await fetch(submoduleFileUrl(repoPath));
+  if (!res.ok) {
+    showToast((await res.json().catch(() => ({}))).detail || "Could not open this file.", "error");
+    return;
   }
-  const box = document.createElement("div");
-  box.className = "submodule-md preview-body";
-  box.innerHTML = renderMarkdownWithMath(text, (html) => sanitizeRepoHtml(html, dir));
-  // a link to another note/pdf/image in the same repo opens it in place
-  box.addEventListener("click", (e) => {
-    const a = e.target.closest("a[data-repo-path]");
-    if (!a) return;
-    e.preventDefault();
-    if (submoduleKindFor(a.dataset.repoPath)) openSubmoduleFile(a.dataset.repoPath);
+  const text = await res.text();
+  const version = res.headers.get("X-Content-Version") || "";
+  if (autosaveTimer) await saveCurrentItem(); // an item that was open keeps its own pending edits
+  cancelPendingAutosave();
+  stopPresence();
+  currentId = null;
+  const canEdit = currentRoleForScope() !== "guest";
+  if (!repoFile) {
+    const controls = [transferOwnerBtn, renameFileBtn, deleteItemBtn, attachNoteBtn, attachFileBtn, historyBtn, nowBtn, presenceIndicator, saveBtn, toggleReadBtn];
+    repoFile = { hidden: new Map(controls.map((el) => [el, el.hidden])) };
+    for (const el of controls) el.hidden = true;
+  }
+  repoFile.path = repoPath;
+  repoFile.version = version;
+  repoFile.dirty = false;
+  saveBtn.hidden = !canEdit;
+  toggleReadBtn.hidden = !canEdit;
+  cm.setValue(text);
+  saveStatus.textContent = "";
+  hideEditorBanner();
+  metaSummary.innerHTML = `<span class="meta-title type-title-m">${escapeAttr(repoPath.split("/").pop())}</span><span class="meta-id">git repository · ${escapeAttr(activeSubmodule)}/${escapeAttr(repoPath)}</span>`;
+  attachmentViewerDialog.close();
+  setFullscreen(false);
+  if (!editorDialog.open) editorDialog.showModal();
+  requestAnimationFrame(() => {
+    setReadMode(!canEdit);
+    renderPreview();
   });
-  wrap.append(head, box);
-  attachmentViewerBody.replaceChildren(wrap);
-  attachmentViewerBody.classList.add("is-document");
-  if (!attachmentViewerDialog.open) attachmentViewerDialog.showModal();
 }
 
-function editSubmoduleMarkdown(repoPath, text, version) {
-  const wrap = document.createElement("div");
-  wrap.className = "submodule-doc";
-  wrap.innerHTML =
-    `<div class="submodule-doc-head"><span class="muted">${escapeAttr(repoPath)} — editing</span>` +
-    `<span class="submodule-doc-actions"><span class="submodule-doc-status muted"></span>` +
-    `<button type="button" class="btn-tonal" data-act="cancel">Cancel</button>` +
-    `<button type="button" class="btn-primary" data-act="save">Save</button></span></div>` +
-    `<textarea class="submodule-editor" spellcheck="false" aria-label="Markdown source"></textarea>`;
-  const area = wrap.querySelector("textarea");
-  const status = wrap.querySelector(".submodule-doc-status");
-  const saveBtn = wrap.querySelector('[data-act="save"]');
-  area.value = text;
-  wrap.querySelector('[data-act="cancel"]').addEventListener("click", () => showSubmoduleMarkdown(repoPath, text, version));
-  saveBtn.addEventListener("click", async () => {
-    saveBtn.disabled = true;
-    status.textContent = "Saving…";
-    const base = scope.type === "project" ? `/api/projects/${scope.slug}/submodule-file` : `/api/knowledge-bases/${scope.slug}/submodule-file`;
-    const res = await fetch(base, {
+async function saveRepoFile() {
+  if (!repoFile || saveInFlight) return;
+  saveInFlight = true;
+  saveStatus.style.color = "var(--on-surface-variant)";
+  saveStatus.textContent = "Saving to the repository…";
+  try {
+    const res = await fetch(submoduleFileBase(), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: `${activeSubmodule}/${repoPath}`, content: area.value, base: version }),
+      body: JSON.stringify({ path: `${activeSubmodule}/${repoFile.path}`, content: cm.getValue(), base: repoFile.version }),
     });
     if (res.ok) {
-      const saved = await res.json();
-      showToast("Saved to the repository");
-      showSubmoduleMarkdown(repoPath, area.value, saved.version);
+      repoFile.version = (await res.json()).version;
+      repoFile.dirty = false;
+      hideEditorBanner();
+      saveStatus.style.color = "var(--success)";
+      saveStatus.textContent = "Saved to the repository.";
     } else {
-      saveBtn.disabled = false;
-      status.textContent = (await res.json().catch(() => ({}))).detail || "Could not save.";
+      const detail = (await res.json().catch(() => ({}))).detail || "Could not save.";
+      saveStatus.style.color = "var(--danger)";
+      saveStatus.textContent = "Not saved.";
+      const path = repoFile.path;
+      showEditorBanner(detail, "warning", res.status === 409 ? [
+        { label: "Reload from repository (discard my changes)", onClick: () => { repoFile.dirty = false; openRepoFile(path); } },
+        { label: "Keep editing", onClick: hideEditorBanner },
+      ] : [{ label: "Dismiss", onClick: hideEditorBanner }]);
     }
-  });
-  attachmentViewerBody.replaceChildren(wrap);
-  attachmentViewerBody.classList.add("is-document");
-  area.focus();
+  } finally {
+    saveInFlight = false;
+  }
 }
+
+// a link inside the preview to another file of the same repo opens it in place
+preview.addEventListener("click", (e) => {
+  const a = repoFile && e.target.closest("a[data-repo-path]");
+  if (!a) return;
+  e.preventDefault();
+  const path = a.dataset.repoPath;
+  const kind = submoduleKindFor(path);
+  if (kind === "md") openRepoFile(path);
+  else if (kind) openSubmoduleFile(path);
+});
 
 async function renderSubmoduleBrowser(container) {
   container.innerHTML = '<p class="muted">Loading…</p>';
@@ -3603,7 +3647,7 @@ async function renderSubmoduleBrowser(container) {
   const bar = document.createElement("div");
   bar.className = "submodule-bar";
   bar.innerHTML =
-    `<span class="submodule-bar-note">Git repository${data.branch ? ` · branch <b>${escapeAttr(data.branch)}</b>` : ""} · notes, PDFs and images · edits are saved to the repository</span>` +
+    `<span class="submodule-bar-note">Git repository${data.branch ? ` · branch <b>${escapeAttr(data.branch)}</b>` : ""} · notes, PDFs and images</span>` +
     `<span class="submodule-bar-actions">` +
     (data.remote ? `<button type="button" class="btn-tonal" data-copy="${escapeAttr(data.remote)}">Copy HTTPS URL</button>` : "") +
     (data.remote_ssh ? `<button type="button" class="btn-tonal" data-copy="${escapeAttr(data.remote_ssh)}">Copy SSH URL</button>` : "") +
