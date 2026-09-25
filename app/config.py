@@ -45,6 +45,10 @@ STATUS_NAME_RE = re.compile(r"^\w[\w .\-]{0,29}$")
 MAX_STATUSES = 20
 VALID_TEMPLATE_TYPES = ("task", "knowledge")
 
+# Task priority, most urgent first — that order is the sort order (static/app.js's
+# PRIORITY_RANK mirrors it). A task with none set sorts after every one of these.
+PRIORITIES = ("urgent", "high", "normal", "low")
+
 # Pastel defaults for the Kanban/status-color feature — reuses this app's
 # own container tokens (static/style.css's Material 3 palette) for the
 # three hues that already exist here (primary/secondary/tertiary), filling

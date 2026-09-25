@@ -1081,6 +1081,7 @@ function renderMetaSummary(meta) {
 const headerOwner = document.getElementById("header-owner");
 const headerStatus = document.getElementById("header-status");
 const headerDueDate = document.getElementById("header-due-date");
+const headerPriority = document.getElementById("header-priority");
 const headerAssignedLabel = document.getElementById("header-assigned-label");
 const headerAssignedChips = document.getElementById("header-assigned-chips");
 const headerAssignedAdd = document.getElementById("header-assigned-add");
@@ -1095,7 +1096,7 @@ const addSubtaskBtn = document.getElementById("add-subtask-btn");
 const headerSaveStatus = document.getElementById("header-save-status");
 // headerParentOpenBtn is deliberately excluded — navigating to the parent
 // isn't an edit, so it stays enabled even for non-owners
-const headerFields = [headerStatus, headerDueDate, headerAssignedAdd, headerTagsInput, headerParentSelect];
+const headerFields = [headerStatus, headerDueDate, headerPriority, headerAssignedAdd, headerTagsInput, headerParentSelect];
 
 let currentItemMeta = null; // working copy — tags/assigned_to are added/removed here before each save
 let headerEditable = false;
@@ -1230,6 +1231,7 @@ async function renderHeaderPanel(meta, canEditHeader) {
   const isTask = meta.type === "task";
   document.getElementById("header-status-field").hidden = !isTask;
   document.getElementById("header-due-date-field").hidden = !isTask;
+  document.getElementById("header-priority-field").hidden = !isTask;
   // only a task can ever be someone's Main task, so only a task can have
   // subtasks — this section is always empty (and un-addable) on a note
   document.getElementById("header-children-field").hidden = !isTask;
@@ -1253,6 +1255,7 @@ async function renderHeaderPanel(meta, canEditHeader) {
       .join("");
     updateHeaderStatusColor();
     headerDueDate.value = meta.due_date || "";
+    headerPriority.innerHTML = priorityOptionsHTML(meta.priority);
     renderChildrenList(meta);
     renderRelatedNotesList(meta);
   }
@@ -1290,6 +1293,7 @@ async function saveHeader() {
   if (currentItemMeta.type === "task") {
     payload.status = headerStatus.value;
     payload.due_date = headerDueDate.value || null;
+    payload.priority = headerPriority.value || null;
   }
   headerSaveStatus.style.color = "var(--on-surface-variant)";
   headerSaveStatus.textContent = "Saving…";
@@ -2095,9 +2099,16 @@ let memberDirectory = null;
 // doesn't change often enough to justify refetching every time the
 // Members panel opens).
 async function loadMemberDirectory() {
-  if (memberDirectory) return memberDirectory;
-  const res = await fetch("/api/directory");
-  memberDirectory = res.ok ? await res.json() : [];
+  // an empty answer (metroon briefly unreachable, a failed request) is not
+  // cached — it's asked again next time, instead of leaving the suggestions
+  // empty until the page is reloaded
+  if (memberDirectory && memberDirectory.length) return memberDirectory;
+  try {
+    const res = await fetch("/api/directory");
+    memberDirectory = res.ok ? await res.json() : [];
+  } catch {
+    memberDirectory = [];
+  }
   return memberDirectory;
 }
 
@@ -2129,7 +2140,11 @@ function attachUserPicker(input, { getCandidates, onSelect, maxResults = 8 }) {
   const menu = document.createElement("div");
   menu.className = "user-picker-menu";
   menu.hidden = true;
-  document.body.appendChild(menu);
+  // A modal <dialog> lives in the browser's top layer, above everything else on
+  // the page whatever its z-index — a menu appended to <body> would open behind
+  // the editor/transfer dialogs and never be seen. Inside one, the menu has to
+  // be a child of that dialog to be drawn over it (still position:fixed).
+  (input.closest("dialog") || document.body).appendChild(menu);
 
   let activeIndex = -1;
   let currentMatches = [];
@@ -2329,6 +2344,10 @@ function pickUser({ title, getCandidates }) {
   });
 }
 
+document.getElementById("add-member-email").addEventListener("focus", () => {
+  // re-ask when the list came back empty; the picker re-renders on the next keystroke
+  if (!(memberDirectory && memberDirectory.length)) loadMemberDirectory();
+});
 attachUserPicker(document.getElementById("add-member-email"), {
   getCandidates: directoryCandidates,
   onSelect: (candidate) => {
@@ -2444,7 +2463,7 @@ async function renderHome() {
     const section = document.createElement("div");
     section.className = "home-project-group";
     section.innerHTML = `<h2>${group.name || group.project}</h2>`;
-    for (const task of group.tasks) {
+    for (const task of sortByPriority(group.tasks)) {
       const card = document.createElement("div");
       card.className = "item-card";
       const dueBit = task.due_date ? `<span class="item-meta">due ${task.due_date}</span>` : "";
@@ -2577,7 +2596,7 @@ function renderNowTab() {
     card.className = "now-card" + (entry.archived ? " archived" : "");
     card.innerHTML =
       `<div class="now-card-head"><span class="now-card-title">${escapeAttr(entry.task.title || entry.task.id)}</span>` +
-      `<span class="now-card-project">${escapeAttr(entry.project_name)}</span>${statusChipHTML(entry.task.status, entry.status_color)}</div>`;
+      `<span class="now-card-project">${escapeAttr(entry.project_name)}</span>${priorityBadgeHTML(entry.task)}${statusChipHTML(entry.task.status, entry.status_color)}</div>`;
     card.querySelector(".now-card-title").addEventListener("click", () => openTaskInProject(entry.project, entry.task.id));
 
     const foot = document.createElement("div");
@@ -2909,8 +2928,33 @@ function readableTextOn(hexColor) {
   return luminance > 0.6 ? "#1c1b1f" : "#ffffff";
 }
 
+// Task priority, most urgent first — that order is also the sort order inside
+// every bucket (Home tabs, List sections, Kanban columns); a task with none
+// set sorts after all of them. Mirrors config.PRIORITIES server-side.
+const PRIORITIES = [
+  { value: "urgent", label: "Urgent" },
+  { value: "high", label: "High" },
+  { value: "normal", label: "Normal" },
+  { value: "low", label: "Low" },
+];
+const PRIORITY_RANK = Object.fromEntries(PRIORITIES.map((p, i) => [p.value, i]));
+const priorityRank = (task) => (task.priority in PRIORITY_RANK ? PRIORITY_RANK[task.priority] : PRIORITIES.length);
+// stable: tasks of equal priority keep the order they already had
+const sortByPriority = (tasks) => tasks.slice().sort((a, b) => priorityRank(a) - priorityRank(b));
+const priorityOptionsHTML = (selected) =>
+  '<option value="">— none —</option>' +
+  PRIORITIES.map((p) => `<option value="${p.value}"${p.value === selected ? " selected" : ""}>${p.label}</option>`).join("");
+
+function priorityBadgeHTML(task) {
+  const p = PRIORITIES.find((x) => x.value === task.priority);
+  if (!p) return "";
+  return `<span class="badge badge-priority priority-${p.value}" title="Priority: ${p.label}">` +
+    `<span class="material-symbols-outlined" aria-hidden="true">flag</span>${p.label}</span>`;
+}
+
 function badgesHTML(item) {
   const badges = [];
+  if (item.priority) badges.push(priorityBadgeHTML(item));
   if (item.status) {
     const bg = statusColorFor(item.status);
     const style = bg ? ` style="background:${bg};color:${readableTextOn(bg)}"` : "";
@@ -2968,7 +3012,7 @@ async function renderListView() {
       section.style.setProperty("--status-text-color", readableTextOn(_statusColor));
       section.classList.add("has-status-color");
     }
-    for (const task of inStatus) section.appendChild(makeItemCard(task, canEdit));
+    for (const task of sortByPriority(inStatus)) section.appendChild(makeItemCard(task, canEdit));
 
     if (canEdit) {
       const addRow = document.createElement("div");
@@ -3506,7 +3550,7 @@ async function renderKanban() {
     }
     column.appendChild(header);
 
-    for (const task of inColumn) {
+    for (const task of sortByPriority(inColumn)) {
       const card = document.createElement("div");
       card.className = "kanban-card";
       const canMove = canEdit && task.owner === currentUser(); // see makeItemCard
@@ -3567,6 +3611,7 @@ async function moveTaskToStatus(taskId, newStatus) {
     body: JSON.stringify({
       status: newStatus,
       due_date: item.due_date || null,
+      priority: item.priority || null,
       tags: item.tags || [],
       assigned_to: item.assigned_to || [],
       parent: item.parent || null,
@@ -3609,6 +3654,8 @@ for (const btn of notesViewToggle.querySelectorAll("button")) {
 const dialog = document.getElementById("new-dialog");
 const newTitle = document.getElementById("new-title");
 const newTemplate = document.getElementById("new-template");
+const newPriority = document.getElementById("new-priority");
+const newPriorityLabel = document.getElementById("new-priority-label");
 
 let pendingCreateType = "task";
 let pendingCreateStatus = null;
@@ -3638,6 +3685,8 @@ async function openCreateDialog(opts) {
   pendingCreateFolder = opts.folder !== undefined ? opts.folder : (pendingCreateType === "knowledge" ? currentNoteFolder : null);
 
   newTitle.value = "";
+  newPriority.innerHTML = priorityOptionsHTML("");
+  newPriorityLabel.hidden = pendingCreateType !== "task";
   await refreshTemplateOptions();
 
   dialog.showModal();
@@ -3740,6 +3789,7 @@ document.getElementById("new-form").addEventListener("submit", async (e) => {
     title: newTitle.value.trim(),
     template: newTemplate.value || null,
   };
+  if (pendingCreateType === "task" && newPriority.value) body.priority = newPriority.value;
   if (pendingCreateStatus) body.status = pendingCreateStatus;
   if (pendingCreateParent) body.parent = pendingCreateParent;
   if (pendingCreateFolder) body.folder = pendingCreateFolder;

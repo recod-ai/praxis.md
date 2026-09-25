@@ -257,6 +257,10 @@
         <label for="header-due-date">Due date</label>
         <input type="date" id="header-due-date" />
       </div>
+      <div id="header-priority-field" class="header-field">
+        <label for="header-priority">Priority</label>
+        <select id="header-priority"></select>
+      </div>
       <div id="header-assigned-to-field" class="header-field">
         <label id="header-assigned-label">Assigned to</label>
         <div class="chip-field-wrap">
@@ -340,6 +344,9 @@
     <form id="new-form">
       <label>Title
         <input type="text" id="new-title" required autocomplete="off" />
+      </label>
+      <label id="new-priority-label">Priority (optional)
+        <select id="new-priority"></select>
       </label>
       <label>Template (optional)
         <div class="template-picker-row">

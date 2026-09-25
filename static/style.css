@@ -700,6 +700,12 @@ select {
 .item-card .item-title { font-weight: 600; }
 .item-card .item-meta { display: block; font-size: 12px; color: var(--on-surface-variant); margin-top: 2px; }
 
+.badge-priority { display: inline-flex; align-items: center; gap: 2px; }
+.badge-priority .material-symbols-outlined { font-size: 14px; }
+.priority-urgent .material-symbols-outlined { color: var(--danger, #b3261e); }
+.priority-high .material-symbols-outlined { color: #e07a1f; }
+.priority-normal .material-symbols-outlined { color: var(--primary); }
+.priority-low .material-symbols-outlined { color: var(--on-surface-variant); }
 .card-meta-row { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
 /* Secondary is M3's own example role for "badges, chips" — a tonal
    container distinct from the neutral surface tones used for backgrounds/
@@ -1039,7 +1045,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .header-field:hover { background: var(--surface); }
 .header-field > label { flex-shrink: 0; font-size: 12px; color: var(--on-surface-variant); }
 .header-field select, .header-field > input { font-size: 13px; }
-#header-status, #header-due-date { max-width: 100%; width: 100%; }
+#header-status, #header-priority, #header-due-date { max-width: 100%; width: 100%; }
 #header-owner { display: flex; align-items: center; gap: 6px; }
 #header-save-status { font-size: 11px; color: var(--on-surface-variant); }
 
@@ -1298,6 +1304,7 @@ dialog form { display: flex; flex-direction: column; gap: 12px; padding: 20px; m
    the tight gap. */
 #header-panel > #header-owner-field,
 #header-panel > #header-status-field,
+#header-panel > #header-priority-field,
 #header-panel > #header-due-date-field {
   flex: 0 1 auto;
   flex-direction: row;
@@ -1310,6 +1317,7 @@ dialog form { display: flex; flex-direction: column; gap: 12px; padding: 20px; m
 }
 #header-owner-field > label,
 #header-status-field > label,
+#header-priority-field > label,
 #header-due-date-field > label {
   flex: none;
   font-size: 10px;
@@ -1319,7 +1327,7 @@ dialog form { display: flex; flex-direction: column; gap: 12px; padding: 20px; m
 }
 #header-owner-field > label { display: none; } /* the avatar+name already says "who", a label would be noise */
 #header-owner { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#header-owner-field .btn-icon, #header-status-field .btn-icon, #header-due-date-field .btn-icon {
+#header-owner-field .btn-icon, #header-status-field .btn-icon, #header-priority-field .btn-icon, #header-due-date-field .btn-icon {
   width: 24px;
   height: 24px;
 }
@@ -1340,7 +1348,7 @@ dialog form { display: flex; flex-direction: column; gap: 12px; padding: 20px; m
   color: var(--status-text-color);
 }
 #header-status-field.has-status-color #header-status option { color: initial; }
-#header-status, #header-due-date { border: none; background: transparent; padding: 2px 0; width: auto; }
+#header-status, #header-priority, #header-due-date { border: none; background: transparent; padding: 2px 0; width: auto; }
 #header-due-date { color: var(--on-surface-variant); font-size: 12px; }
 #header-due-date-field { padding-left: 10px; }
 #header-due-date-field::before {

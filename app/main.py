@@ -1,6 +1,7 @@
 import asyncio
 import datetime
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -153,6 +154,7 @@ class CreateRequest(BaseModel):
     assigned_to: list[str] = []
     tags: list[str] = []
     due_date: str | None = None
+    priority: str | None = None  # tasks only — one of config.PRIORITIES
     status: str | None = None
     parent: str | None = None
     folder: str | None = None  # notes only — which subfolder of knowledge/ to create it in
@@ -176,7 +178,15 @@ class HeaderUpdateRequest(BaseModel):
     parent: str | None = None
     status: str | None = None
     due_date: str | None = None
+    priority: str | None = None  # tasks only; None clears it (full replace, like every other field)
     assigned_to: list[str] = []
+
+
+def _check_priority(value: str | None) -> str | None:
+    value = (value or "").strip().lower() or None
+    if value is not None and value not in config.PRIORITIES:
+        raise HTTPException(400, f"Invalid priority: {value!r} (one of {', '.join(config.PRIORITIES)}).")
+    return value
 
 
 def get_current_user(request: Request) -> str:
@@ -873,6 +883,9 @@ def _create_item(scope_dir: Path, req: CreateRequest, project_slug: str | None, 
             statuses = config.get_statuses(project_slug) if project_slug else config.DEFAULT_STATUSES
             meta["status"] = req.status or statuses[0]
             meta["due_date"] = req.due_date
+            priority = _check_priority(req.priority)
+            if priority:
+                meta["priority"] = priority
 
         post = frontmatter.Post(body, **meta)
         if req.type == "task":
@@ -990,6 +1003,11 @@ def _save_header(scope_dir: Path, item_id: str, req: HeaderUpdateRequest, acting
         if post.metadata.get("type") == "task":
             post.metadata["status"] = req.status
             post.metadata["due_date"] = req.due_date
+            priority = _check_priority(req.priority)
+            if priority:
+                post.metadata["priority"] = priority
+            else:
+                post.metadata.pop("priority", None)
 
         post.metadata["updated"] = datetime.date.today().isoformat()
         path.write_bytes(frontmatter.dumps(post).encode("utf-8"))
@@ -1163,7 +1181,11 @@ def directory(user: str = Depends(get_current_user)):
         )
         res.raise_for_status()
         return res.json()
-    except httpx.HTTPError:
+    except (httpx.HTTPError, ValueError) as exc:
+        # still an empty list for the UI (it falls back to typing an email),
+        # but no longer silent — this is the one line that says why the
+        # "add member" suggestions are empty
+        logging.getLogger("praxis").warning("GET %s/internal/directory failed: %r", metroon_url, exc)
         return []
 
 
@@ -1578,6 +1600,7 @@ def request_accept(request_id: int, user: str = Depends(get_current_user)):
             parent=task.get("parent"),
             status=row["to_status"],
             due_date=str(task["due_date"]) if task.get("due_date") else None,
+            priority=task.get("priority"),
             assigned_to=task.get("assigned_to") or [],
         ),
         acting_user=user,

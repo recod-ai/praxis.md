@@ -175,11 +175,24 @@ parent: task-2026-003          # "Main task" in the UI — must be a task, never
 owner: mrai                     # sole editor of the header — see Permissions (username)
 assigned_to: []                 # usernames allowed to edit the body
 due_date: null                  # optional
+priority: high                  # optional — urgent | high | normal | low (absent = none); see Priority
 tags: []
 created: 2026-09-05
 updated: 2026-09-05
 ---
 ```
+
+**Priority** (`config.PRIORITIES`, most urgent first) is set at creation or in the
+header panel like any other owner-editable header field (`HeaderUpdateRequest.priority`;
+full replace, so `null` clears it and the key is dropped from the file rather than
+written as `null`). It orders tasks *inside every bucket* — each Home tab, each List
+section, each Kanban column — most urgent first, with tasks that have none last and
+tied tasks keeping their previous order (`sortByPriority`, app.js; the sort is
+client-side, the server just stores the value). A flag badge with the level shows on
+every task card (Home, List, Kanban, Now). Now keeps its own manual order and is not
+re-sorted. Anything that rebuilds a full header from an existing task (accepting a
+status-change request, dragging a card to another status) must pass `priority` through,
+or it silently clears it.
 
 IDs are scoped **per project / per knowledge base**, not globally across
 the workspace — consistent with each project being an isolated access
