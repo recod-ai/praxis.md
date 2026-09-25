@@ -391,8 +391,11 @@
     </div>
     <div id="folder-settings-submodule" hidden>
       <p class="muted">This is a git submodule — anyone with editor access can clone/push, no per-person list. History can't be force-pushed or deleted from here.</p>
-      <label>Clone URL
-        <input type="text" id="folder-submodule-remote" readonly />
+      <label>Clone URL (HTTPS)
+        <span class="copy-field"><input type="text" id="folder-submodule-remote" readonly /><button type="button" class="btn-tonal copy-btn" data-copy-from="folder-submodule-remote">Copy</button></span>
+      </label>
+      <label>Clone URL (SSH)
+        <span class="copy-field"><input type="text" id="folder-submodule-remote-ssh" readonly /><button type="button" class="btn-tonal copy-btn" data-copy-from="folder-submodule-remote-ssh">Copy</button></span>
       </label>
     </div>
     <div class="dialog-actions">

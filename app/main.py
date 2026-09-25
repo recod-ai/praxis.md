@@ -362,7 +362,11 @@ def _folder_info(root: Path, path: str) -> dict:
     one yet)."""
     submodule = config.read_submodules_registry(root).get(path)
     if submodule:
-        return {"path": path, "owner": submodule.get("owner"), "type": "submodule", "users": [], "remote": submodule.get("remote")}
+        remote = submodule.get("remote")
+        return {
+            "path": path, "owner": submodule.get("owner"), "type": "submodule", "users": [],
+            "remote": remote, "remote_ssh": submodules.ssh_clone_url(remote),
+        }
     cfg = config.read_folder_config(root / path)
     return {
         "path": path,
@@ -707,6 +711,62 @@ def _list_attachments(scope_dir: Path, raw_path: str) -> list[dict]:
         for name, meta in entries.items()
         if (folder_dir / name).is_file()
     ]
+
+
+def _list_submodule_files(scope_dir: Path, raw_path: str) -> dict:
+    """The contents of a submodule folder (or a directory inside it), read
+    from its local checkout after bringing that up to date with what's on
+    Forgejo — so what was pushed straight to archeion shows up here. Read-only:
+    the listing links to Forgejo for viewing a file, praxis.md is not a git
+    client. If Forgejo can't be reached the last checkout is still listed,
+    with `sync_error` saying why it may be stale."""
+    parts = [p for p in raw_path.split("/") if p and p not in (".", "..")]
+    content_dir, _git_root = config.resolve_scope(scope_dir)
+    root = _notes_root(content_dir)
+    registry = config.read_submodules_registry(root)
+    sm_path = next((k for k in registry if parts[: len(k.split("/"))] == k.split("/")), None)
+    if not sm_path:
+        raise HTTPException(404, "This isn't a submodule folder.")
+    sub = "/".join(parts[len(sm_path.split("/")):])
+    checkout = root / sm_path
+    if not (checkout / ".git").exists():
+        raise HTTPException(404, "This submodule isn't checked out on the server.")
+    # the repo's real name is whatever the recorded clone URL says — recomputing
+    # it from the slug would stop matching if the project were ever renamed
+    remote = registry[sm_path].get("remote") or ""
+    repo_name = remote.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git") or _submodule_repo_name(scope_dir, sm_path)
+
+    branch, sync_error = "", None
+    with git_store.LOCK:
+        try:
+            branch = submodules.sync_checkout(checkout, repo_name)
+        except submodules.SubmoduleError as err:
+            sync_error = str(err)
+
+    target = (checkout / sub).resolve()
+    if not target.is_relative_to(checkout.resolve()) or not target.is_dir():
+        raise HTTPException(404, "No such folder in this repository.")
+    entries = []
+    for child in sorted(target.iterdir(), key=lambda c: (not c.is_dir(), c.name.lower())):
+        if child.name == ".git" or child.is_symlink():
+            continue
+        rel = f"{sub}/{child.name}" if sub else child.name
+        entries.append({
+            "name": child.name,
+            "kind": "dir" if child.is_dir() else "file",
+            "size": child.stat().st_size if child.is_file() else None,
+            "web_url": submodules.web_url(repo_name, branch, rel) if branch else "",
+        })
+    return {
+        "submodule": sm_path,
+        "subpath": sub,
+        "remote": remote,
+        "remote_ssh": submodules.ssh_clone_url(remote),
+        "web_url": submodules.web_url(repo_name, branch, sub) if branch else "",
+        "branch": branch,
+        "sync_error": sync_error,
+        "entries": entries,
+    }
 
 
 async def _save_attachment(scope_dir: Path, raw_path: str, file: UploadFile, acting_user: str) -> dict:
@@ -1946,6 +2006,11 @@ def project_list_attachments(slug: str, folder: str = "", user: str = Depends(re
     return _list_attachments(config.project_dir(slug), folder)
 
 
+@app.get("/api/projects/{slug}/submodule-files")
+def project_submodule_files(slug: str, folder: str = "", user: str = Depends(require_project_access)):
+    return _list_submodule_files(config.project_dir(slug), folder)
+
+
 @app.post("/api/projects/{slug}/attachments")
 async def project_upload_attachment(
     slug: str, folder: str = Form(""), file: UploadFile = File(...), user: str = Depends(require_project_editor)
@@ -2163,6 +2228,11 @@ def kb_convert_folder_submodule(slug: str, folder_path: str, user: str = Depends
 @app.get("/api/knowledge-bases/{slug}/attachments")
 def kb_list_attachments(slug: str, folder: str = "", user: str = Depends(require_kb_access)):
     return _list_attachments(config.kb_dir(slug), folder)
+
+
+@app.get("/api/knowledge-bases/{slug}/submodule-files")
+def kb_submodule_files(slug: str, folder: str = "", user: str = Depends(require_kb_access)):
+    return _list_submodule_files(config.kb_dir(slug), folder)
 
 
 @app.post("/api/knowledge-bases/{slug}/attachments")

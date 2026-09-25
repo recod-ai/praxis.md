@@ -411,6 +411,7 @@ const folderUsersChips = document.getElementById("folder-users-chips");
 const folderUsersAdd = document.getElementById("folder-users-add");
 const folderSubmoduleToggle = document.getElementById("folder-submodule-toggle");
 const folderSubmoduleRemote = document.getElementById("folder-submodule-remote");
+const folderSubmoduleRemoteSsh = document.getElementById("folder-submodule-remote-ssh");
 const folderSettingsStatus = document.getElementById("folder-settings-status");
 const folderSettingsCloseBtn = document.getElementById("folder-settings-close");
 const folderSettingsSaveBtn = document.getElementById("folder-settings-save");
@@ -3175,6 +3176,7 @@ function openFolderSettings(folder) {
   // submodule, that's what the Delete/Unlink button below is for instead.
   folderSubmoduleToggle.checked = false;
   folderSubmoduleRemote.value = folder.remote || "";
+  folderSubmoduleRemoteSsh.value = folder.remote_ssh || "";
   folderSettingsSaveBtn.hidden = isSubmodule; // nothing to Save in submodule mode
   folderDeleteBtn.textContent = isSubmodule ? "Unlink folder" : "Delete folder";
   renderFolderUsersChips();
@@ -3378,7 +3380,101 @@ async function deleteNoteItem(note, e) {
   }
 }
 
+// --- submodule folders: the repo's files, read straight from its checkout
+// (kept in sync with Forgejo by the server) — read-only, a file opens on
+// archeion itself. Clone URLs (https and ssh) sit above the listing. ---
+
+async function copyText(text, label) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(`${label} copied`);
+  } catch {
+    showToast("Could not copy — select the text and copy it by hand.", "error");
+  }
+}
+
+for (const btn of document.querySelectorAll(".copy-btn[data-copy-from]")) {
+  btn.addEventListener("click", () => {
+    const value = document.getElementById(btn.dataset.copyFrom).value;
+    if (value) copyText(value, "Clone URL");
+  });
+}
+
+function submoduleFolderFor(path) {
+  return notesFoldersCache.find((f) => f.type === "submodule" && (path === f.path || path.startsWith(`${f.path}/`))) || null;
+}
+
+function submoduleFilesUrl() {
+  return scope.type === "project" ? `/api/projects/${scope.slug}/submodule-files` : `/api/knowledge-bases/${scope.slug}/submodule-files`;
+}
+
+function formatBytes(n) {
+  if (n == null) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+async function renderSubmoduleBrowser(container) {
+  container.innerHTML = '<p class="muted">Loading…</p>';
+  renderNotesBreadcrumb();
+  const res = await fetch(`${submoduleFilesUrl()}?folder=${encodeURIComponent(currentNoteFolder)}`);
+  if (!res.ok) {
+    container.innerHTML = `<p class="muted">${escapeAttr((await res.json()).detail || "Could not load this repository.")}</p>`;
+    return;
+  }
+  const data = await res.json();
+  container.innerHTML = "";
+
+  const bar = document.createElement("div");
+  bar.className = "submodule-bar";
+  bar.innerHTML =
+    `<span class="submodule-bar-note">Git repository on archeion${data.branch ? ` · branch <b>${escapeAttr(data.branch)}</b>` : ""} · read-only here</span>` +
+    `<span class="submodule-bar-actions">` +
+    (data.remote ? `<button type="button" class="btn-tonal" data-copy="${escapeAttr(data.remote)}">Copy HTTPS URL</button>` : "") +
+    (data.remote_ssh ? `<button type="button" class="btn-tonal" data-copy="${escapeAttr(data.remote_ssh)}">Copy SSH URL</button>` : "") +
+    (data.web_url ? `<button type="button" class="btn-tonal" data-open="${escapeAttr(data.web_url)}">Open in archeion</button>` : "") +
+    `</span>`;
+  for (const b of bar.querySelectorAll("button[data-copy]")) b.addEventListener("click", () => copyText(b.dataset.copy, "Clone URL"));
+  for (const b of bar.querySelectorAll("button[data-open]")) b.addEventListener("click", () => window.open(b.dataset.open, "_blank", "noopener"));
+  container.appendChild(bar);
+  if (data.sync_error) {
+    const warn = document.createElement("p");
+    warn.className = "muted submodule-warning";
+    warn.textContent = `Showing the last copy praxis.md has — ${data.sync_error}`;
+    container.appendChild(warn);
+  }
+
+  const table = document.createElement("div");
+  table.className = "notes-table";
+  table.innerHTML = '<div class="notes-table-header"><span>Name</span><span></span><span>Size</span></div>';
+  if (!data.entries.length) {
+    const empty = document.createElement("div");
+    empty.className = "notes-table-row";
+    empty.innerHTML = '<span class="notes-name-cell muted">This folder is empty.</span><span></span><span></span>';
+    table.appendChild(empty);
+  }
+  for (const e of data.entries) {
+    const row = document.createElement("div");
+    row.className = "notes-table-row";
+    const icon = e.kind === "dir" ? "folder" : "draft";
+    row.innerHTML =
+      `<span class="notes-name-cell"><span class="material-symbols-outlined icon-inline" aria-hidden="true">${icon}</span> ${escapeAttr(e.name)}</span><span></span><span>${formatBytes(e.size)}</span>`;
+    if (e.kind === "dir") {
+      row.addEventListener("click", () => {
+        currentNoteFolder = `${currentNoteFolder}/${e.name}`;
+        renderCurrentView();
+      });
+    } else if (e.web_url) {
+      row.addEventListener("click", () => window.open(e.web_url, "_blank", "noopener"));
+    }
+    table.appendChild(row);
+  }
+  container.appendChild(table);
+}
+
 async function renderNotesList() {
+  if (submoduleFolderFor(currentNoteFolder)) return renderSubmoduleBrowser(notesListView);
   await loadNoteAttachments();
   notesListView.innerHTML = "";
   renderNotesBreadcrumb();
@@ -3430,6 +3526,7 @@ async function renderNotesList() {
 }
 
 async function renderNotesGrid() {
+  if (submoduleFolderFor(currentNoteFolder)) return renderSubmoduleBrowser(notesGridView);
   await loadNoteAttachments();
   notesGridView.innerHTML = "";
   renderNotesBreadcrumb();

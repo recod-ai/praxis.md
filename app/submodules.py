@@ -20,6 +20,10 @@ not a fire-and-forget background sync.
 """
 
 import os
+import subprocess
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -34,6 +38,13 @@ SUBMODULES_ORG = os.environ.get("PRAXIS_SUBMODULES_ORG", "")
 # reachable address of that same Forgejo, used only for the clone URL
 # actually shown to a student (public_clone_url) — never for an API call.
 PUBLIC_URL = os.environ.get("PRAXIS_SUBMODULES_PUBLIC_URL", "").rstrip("/")
+# Forgejo's own SSH port as seen from a student's machine (the container
+# publishes 22 on a different host port, see the forgejo role) — only used to
+# write the ssh:// clone URL shown next to the https one.
+SSH_PORT = os.environ.get("PRAXIS_SUBMODULES_SSH_PORT", "22").strip() or "22"
+# how long a fetched checkout is trusted before the next listing asks the
+# remote again — pushes made straight to Forgejo show up within this window
+SYNC_INTERVAL_SECONDS = 15
 
 
 class SubmoduleError(Exception):
@@ -116,6 +127,64 @@ def public_clone_url(repo_name: str) -> str:
     themselves (unlike create_submodule_repo's admin URL, which is only
     ever used once, server-side, over the internal ARCHEION_URL)."""
     return f"{PUBLIC_URL}/{SUBMODULES_ORG}/{repo_name}.git"
+
+
+def ssh_clone_url(https_url: str) -> str:
+    """The SSH twin of a public https clone URL — same org/repo path, the
+    `git` user Forgejo's SSH server always expects, and the SSH port. Port 22
+    gets the short scp form (git@host:org/repo.git); any other port has to use
+    the ssh:// form, the only one that can carry a port."""
+    parts = urlsplit(https_url or "")
+    if not parts.hostname:
+        return ""
+    path = parts.path.lstrip("/")
+    if SSH_PORT == "22":
+        return f"git@{parts.hostname}:{path}"
+    return f"ssh://git@{parts.hostname}:{SSH_PORT}/{path}"
+
+
+def web_url(repo_name: str, branch: str = "", path: str = "") -> str:
+    """Where a repo (or one file/dir of it) is browsable on Forgejo itself."""
+    base = f"{PUBLIC_URL}/{SUBMODULES_ORG}/{repo_name}"
+    if not branch:
+        return base
+    return f"{base}/src/branch/{branch}" + (f"/{path}" if path else "")
+
+
+_last_sync: dict[str, float] = {}
+
+
+def sync_checkout(checkout: Path, repo_name: str, force: bool = False) -> str:
+    """Brings this submodule's local checkout up to the default branch of the
+    repo on Forgejo — whatever was pushed straight to archeion, not through
+    praxis.md. praxis.md itself never commits inside a checkout, so a hard
+    reset to what was fetched can't lose anything. Throttled, since it runs
+    whenever someone opens the folder. Returns the default branch's name.
+    Raises SubmoduleError if Forgejo can't be reached (callers keep showing
+    the last checkout they have)."""
+    _require_configured()
+    try:
+        info = _admin_api("GET", f"/repos/{SUBMODULES_ORG}/{repo_name}")
+        info.raise_for_status()
+        branch = info.json().get("default_branch") or "main"
+    except (httpx.HTTPError, ValueError) as err:
+        raise SubmoduleError(f"Could not reach Forgejo: {err}") from err
+    now = time.monotonic()
+    if not force and now - _last_sync.get(repo_name, 0) < SYNC_INTERVAL_SECONDS:
+        return branch
+    url = forgejo.authenticated_clone_url(ARCHEION_URL, SUBMODULES_ORG, repo_name, ADMIN_USERNAME, ADMIN_PASSWORD)
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        # the credentialed URL is passed on the command line only — nothing is
+        # written to the checkout's config
+        subprocess.run(["git", "-C", str(checkout), "fetch", "--quiet", url, branch], check=True, capture_output=True, timeout=30, env=env)
+        subprocess.run(["git", "-C", str(checkout), "reset", "--hard", "--quiet", "FETCH_HEAD"], check=True, capture_output=True, timeout=30, env=env)
+    except (subprocess.SubprocessError, OSError) as err:
+        detail = getattr(err, "stderr", b"") or b""
+        message = detail.decode("utf-8", "replace").replace(ADMIN_PASSWORD, "***").strip() if ADMIN_PASSWORD else str(err)
+        raise SubmoduleError(f"Could not fetch from Forgejo: {message or err.__class__.__name__}") from err
+    _last_sync[repo_name] = now
+    return branch
 
 
 def sync_collaborators(repo_name: str, member_roles: dict[str, str], get_email) -> None:
