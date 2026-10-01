@@ -918,6 +918,40 @@ def _move_submodule_entry(scope_dir: Path, req: SubmoduleEntryRequest, acting_us
     return {"ok": True}
 
 
+def _submodule_note_history(scope_dir: Path, raw_path: str) -> list[dict]:
+    """A note of a submodule folder's History panel — the repo's own commits
+    touching it, same shape as an item's (git_store.file_history)."""
+    _sm, checkout, sub, _reg = _resolve_submodule_path(scope_dir, raw_path)
+    if submodules.file_kind(sub) != "md" or not (checkout / sub).is_file():
+        raise HTTPException(404, "File not found.")
+    with git_store.LOCK:
+        return git_store.file_history(checkout, sub)
+
+
+class SubmoduleRestoreRequest(BaseModel):
+    path: str  # submodule folder + path inside the repo
+    sha: str
+
+
+def _restore_submodule_note(scope_dir: Path, req: SubmoduleRestoreRequest, acting_user: str) -> dict:
+    """Puts a repo note back to how it was at an earlier commit — an ordinary
+    save (a new commit, pushed) like _restore_item, never a history rewrite."""
+    if not re.fullmatch(r"[0-9a-f]{7,40}", req.sha):
+        raise HTTPException(400, "Invalid version.")
+
+    def act(checkout, repo_name, sub):
+        target = checkout / sub
+        if submodules.file_kind(sub) != "md" or target.is_symlink() or not target.is_file():
+            raise HTTPException(404, "File not found.")
+        try:
+            old = git_store.blob_at_commit(checkout, req.sha, sub)
+        except Exception:
+            raise HTTPException(404, "That version could not be found.")
+        return submodules.save_note(checkout, repo_name, sub, old, submodules.blob_version(target.read_bytes()), acting_user)
+
+    return {"ok": True, **_submodule_write(scope_dir, req.path, act)}
+
+
 async def _upload_submodule_file(scope_dir: Path, folder: str, file: UploadFile, acting_user: str) -> dict:
     name = re.sub(r"[^\w.\- ]", "-", Path(file.filename or "").name).strip(" .")
     if not name or not submodules.file_kind(name):
@@ -2207,6 +2241,16 @@ def project_move_submodule_entry(slug: str, req: SubmoduleEntryRequest, user: st
     return _move_submodule_entry(config.project_dir(slug), req, acting_user=user)
 
 
+@app.get("/api/projects/{slug}/submodule-history")
+def project_submodule_history(slug: str, path: str, user: str = Depends(require_project_access)):
+    return _submodule_note_history(config.project_dir(slug), path)
+
+
+@app.post("/api/projects/{slug}/submodule-history/restore")
+def project_submodule_restore(slug: str, req: SubmoduleRestoreRequest, user: str = Depends(require_project_editor)):
+    return _restore_submodule_note(config.project_dir(slug), req, acting_user=user)
+
+
 @app.post("/api/projects/{slug}/submodule-upload")
 async def project_upload_submodule_file(slug: str, folder: str = Form(""), file: UploadFile = File(...), user: str = Depends(require_project_editor)):
     return await _upload_submodule_file(config.project_dir(slug), folder, file, acting_user=user)
@@ -2459,6 +2503,16 @@ def kb_delete_submodule_entry(slug: str, path: str, user: str = Depends(require_
 @app.post("/api/knowledge-bases/{slug}/submodule-entries/move")
 def kb_move_submodule_entry(slug: str, req: SubmoduleEntryRequest, user: str = Depends(require_kb_editor)):
     return _move_submodule_entry(config.kb_dir(slug), req, acting_user=user)
+
+
+@app.get("/api/knowledge-bases/{slug}/submodule-history")
+def kb_submodule_history(slug: str, path: str, user: str = Depends(require_kb_access)):
+    return _submodule_note_history(config.kb_dir(slug), path)
+
+
+@app.post("/api/knowledge-bases/{slug}/submodule-history/restore")
+def kb_submodule_restore(slug: str, req: SubmoduleRestoreRequest, user: str = Depends(require_kb_editor)):
+    return _restore_submodule_note(config.kb_dir(slug), req, acting_user=user)
 
 
 @app.post("/api/knowledge-bases/{slug}/submodule-upload")

@@ -683,8 +683,13 @@ the hard reset on sync safe). Deleting a folder that holds files praxis.md
 doesn't show is refused. The workspace's own routes (create note/folder,
 attachments, move a note) refuse to write inside a submodule folder.
 
-A note (`.md`) opens in the regular note editor in a "repo file" mode: no item
-header/ownership/history; **autosave** like any note, each save being a commit;
+A note (`.md`) opens in the regular note editor, with the same toolbar as any
+note: attach a note / a picture or PDF (relative links to files in the note's own
+folder of the repo), **history** (the repo's commits touching the file, `GET
+.../submodule-history`; Restore is a new commit, `POST .../submodule-history/restore`),
+rename and delete (commits too). Only what a repo has no counterpart for is left
+out: the item header (owner, status, tags), transfer of ownership, presence.
+**Autosave** like any note, each save being a commit;
 if the file changed on Forgejo meanwhile, the two edits are **merged** (three-way,
 the base version is git's own blob id, pulled back out of the repo) and the merged
 text replaces the editor's, with a banner — overlapping lines come back as a 409

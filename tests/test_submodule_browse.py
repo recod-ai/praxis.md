@@ -268,3 +268,22 @@ def test_workspace_routes_refuse_to_write_inside_a_submodule_folder(tmp_path, mo
         assert client.put(f"/api/projects/{slug}/items/{item}/folder", json={"folder": "repo"}).status_code == 400
         res = client.post(f"/api/projects/{slug}/attachments", data={"folder": "repo"}, files={"file": ("a.pdf", b"%PDF", "application/pdf")})
         assert res.status_code == 400
+
+
+def test_a_repo_note_has_a_history_and_restoring_is_a_new_commit(tmp_path, monkeypatch):
+    client, slug, bare = _setup(tmp_path, monkeypatch)
+    with client:
+        _text, version = _open_md(client, slug, "repo/README.md")
+        client.put(f"/api/projects/{slug}/submodule-file", json={"path": "repo/README.md", "content": "second", "base": version})
+        history = client.get(f"/api/projects/{slug}/submodule-history", params={"path": "repo/README.md"}).json()
+        assert [c["message"] for c in history] == ["Edit README.md", "add README.md"]
+        assert history[0]["author"] == "owen" and history[0]["date"]
+
+        res = client.post(f"/api/projects/{slug}/submodule-history/restore", json={"path": "repo/README.md", "sha": history[1]["sha"]})
+        assert res.status_code == 200
+        assert _open_md(client, slug, "repo/README.md")[0] == "first"
+        assert _head_of(bare) == "owen|Edit README.md"
+        assert len(client.get(f"/api/projects/{slug}/submodule-history", params={"path": "repo/README.md"}).json()) == 3
+
+        assert client.post(f"/api/projects/{slug}/submodule-history/restore", json={"path": "repo/README.md", "sha": "nope; rm"}).status_code == 400
+        assert client.get(f"/api/projects/{slug}/submodule-history", params={"path": "repo/../../x.md"}).status_code == 404

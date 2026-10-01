@@ -652,6 +652,7 @@ const refPickerSearch = document.getElementById("ref-picker-search");
 const refPickerList = document.getElementById("ref-picker-list");
 
 function renderRefPickerList(filterText) {
+  if (repoFile) return renderRepoPickerList("note", filterText);
   const q = (filterText || "").trim().toLowerCase();
   const matches = itemsCache.filter((i) => {
     if (i.type !== "knowledge" || i.id === currentId) return false;
@@ -698,6 +699,7 @@ closeOnBackdropClick(refPickerDialog);
 let refPickerMode = "note"; // "note" | "attachment" — which list refPickerSearch's input drives right now
 
 async function renderAttachmentPickerList(filterText) {
+  if (repoFile) return renderRepoPickerList("attachment", filterText);
   const item = itemsCache.find((i) => i.id === currentId);
   const folder = item ? item.folder || "" : "";
   const res = await fetch(`${attachmentsBaseUrl()}?folder=${encodeURIComponent(folder)}`);
@@ -1000,12 +1002,30 @@ function formatHistoryDate(iso) {
   return new Date(iso).toLocaleString();
 }
 
+// the open document's commits, and putting it back to one of them — an item's
+// own history, or (repo note) the repository's commits touching that file
+function docHistoryUrl() {
+  if (repoFile) return `${submoduleHistoryBase()}?path=${encodeURIComponent(`${activeSubmodule}/${repoFile.path}`)}`;
+  return `${itemsBaseUrl()}/${currentId}/history`;
+}
+
+function restoreDocVersion(sha) {
+  if (repoFile) {
+    return fetch(`${submoduleHistoryBase()}/restore`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: `${activeSubmodule}/${repoFile.path}`, sha }),
+    });
+  }
+  return fetch(`${itemsBaseUrl()}/${currentId}/history/${sha}/restore`, { method: "POST" });
+}
+
 async function openHistoryDialog() {
-  if (!currentId) return;
+  if (!currentId && !repoFile) return;
   historyStatus.textContent = "";
   historyList.innerHTML = "<p>Loading…</p>";
   historyDialog.showModal();
-  const res = await fetch(`${itemsBaseUrl()}/${currentId}/history`);
+  const res = await fetch(docHistoryUrl());
   if (!res.ok) {
     historyList.innerHTML = "";
     historyStatus.textContent = "Could not load history.";
@@ -1017,7 +1037,7 @@ async function openHistoryDialog() {
     historyList.innerHTML = "<p>No history yet.</p>";
     return;
   }
-  const canRestore = currentPermissions ? currentPermissions.can_edit_body : false;
+  const canRestore = repoFile ? currentRoleForScope() !== "guest" : (currentPermissions ? currentPermissions.can_edit_body : false);
   commits.forEach((c, i) => {
     const row = document.createElement("div");
     row.className = "history-entry";
@@ -1032,13 +1052,20 @@ async function openHistoryDialog() {
       btn.textContent = "Restore";
       btn.addEventListener("click", async () => {
         historyStatus.textContent = "Restoring…";
-        const r = await fetch(`${itemsBaseUrl()}/${currentId}/history/${c.sha}/restore`, { method: "POST" });
+        const r = await restoreDocVersion(c.sha);
         if (r.ok) {
           historyDialog.close();
+          if (repoFile) {
+            docDirty = false; // what the editor held is replaced by the restored version on purpose
+            cancelPendingAutosave();
+            await openRepoFile(repoFile.path);
+            return;
+          }
           await openItem(currentId);
           await loadItems();
         } else {
-          historyStatus.textContent = (await r.json()).detail || "Could not restore this version.";
+          const detail = (await r.json().catch(() => ({}))).detail;
+          historyStatus.textContent = (typeof detail === "string" && detail) || (detail && detail.reason) || "Could not restore this version.";
         }
       });
       row.appendChild(btn);
@@ -1534,12 +1561,13 @@ async function openItem(id) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ filename: newName.trim() }),
     });
+    // in the topbar's status, like a repo note's rename — the header panel isn't shown while editing
     if (r.ok) {
-      headerSaveStatus.style.color = "var(--success)";
-      headerSaveStatus.textContent = `Renamed to ${(await r.json()).filename}.md`;
+      saveStatus.style.color = "var(--success)";
+      saveStatus.textContent = `Renamed to ${(await r.json()).filename}.md`;
     } else {
-      headerSaveStatus.style.color = "var(--danger)";
-      headerSaveStatus.textContent = (await r.json()).detail || "Could not rename file.";
+      saveStatus.style.color = "var(--danger)";
+      saveStatus.textContent = (await r.json()).detail || "Could not rename file.";
     }
   };
 
@@ -3674,12 +3702,104 @@ async function openSubmoduleFile(repoPath) {
 }
 
 // --- a markdown file of a submodule's repo, in the same editor as any note ---
-// (CodeMirror, preview, read mode, fullscreen, autosave with merge — see
-// saveCurrentDoc). What's different: no item header/ownership/history, and
-// each save is a commit on the repository itself (PUT .../submodule-file).
+// Same editor, same toolbar (attach a note or a file, history, rename,
+// delete, read mode, fullscreen) and same autosave with merge (see
+// saveCurrentDoc). What's different is underneath: every change is a commit
+// on the repository itself, the history is the repo's, and a repo has no
+// item header — ownership, status, tags — to show.
 
 function submoduleFileBase() {
   return scope.type === "project" ? `/api/projects/${scope.slug}/submodule-file` : `/api/knowledge-bases/${scope.slug}/submodule-file`;
+}
+
+function submoduleHistoryBase() {
+  return scope.type === "project" ? `/api/projects/${scope.slug}/submodule-history` : `/api/knowledge-bases/${scope.slug}/submodule-history`;
+}
+
+function repoFileDir() {
+  return repoFile.path.includes("/") ? repoFile.path.slice(0, repoFile.path.lastIndexOf("/")) : "";
+}
+
+// a link the repo itself understands (relative to the note, as on Forgejo) — the preview resolves it the same way
+function repoRelativeLink(name) {
+  return encodeURI(name).replace(/\(/g, "%28").replace(/\)/g, "%29");
+}
+
+// The attach-note / attach-file pickers for a repo note: the other notes, or
+// the pictures and PDFs, in the note's own folder of the repo (an item's
+// pickers likewise list its own folder's attachments).
+async function renderRepoPickerList(mode, filterText) {
+  const dir = repoFileDir();
+  const res = await fetch(`${submoduleFilesUrl()}?folder=${encodeURIComponent(dir ? `${activeSubmodule}/${dir}` : activeSubmodule)}`);
+  const entries = res.ok ? (await res.json()).entries : [];
+  const self = repoFile.path.split("/").pop();
+  const q = (filterText || "").trim().toLowerCase();
+  const matches = entries.filter((e) =>
+    (mode === "note" ? e.kind === "md" && e.name !== self : e.kind === "image" || e.kind === "pdf") &&
+    (!q || e.name.toLowerCase().includes(q)));
+  refPickerList.innerHTML = "";
+  for (const entry of matches) {
+    const row = document.createElement("div");
+    row.className = "ref-picker-row";
+    row.innerHTML = `<span>${escapeAttr(entry.name)}</span>`;
+    row.addEventListener("click", () => {
+      const link = repoRelativeLink(entry.name);
+      cm.replaceSelection(entry.kind === "image" ? `![${entry.name}](${link})` : `[${entry.name}](${link})`);
+      refPickerDialog.close();
+      cm.focus();
+    });
+    refPickerList.appendChild(row);
+  }
+  if (!matches.length) {
+    refPickerList.innerHTML = `<span class="header-empty-hint">${mode === "note" ? "No other notes" : "No pictures or PDFs"} in this note’s folder.</span>`;
+  }
+}
+
+function renderRepoFileMeta() {
+  metaSummary.innerHTML = `<span class="meta-title type-title-m">${escapeAttr(repoFile.path.split("/").pop())}</span><span class="meta-id">git repository · ${escapeAttr(activeSubmodule)}/${escapeAttr(repoFile.path)}</span>`;
+}
+
+async function renameRepoFile() {
+  const current = repoFile.path.split("/").pop();
+  const newName = (prompt("Rename file to (no extension needed):", current.replace(/\.(md|markdown)$/i, "")) || "").trim();
+  if (!newName) return;
+  const fileName = /\.(md|markdown)$/i.test(newName) ? newName : `${newName}.md`;
+  if (fileName === current) return;
+  if (autosaveTimer) await saveCurrentDoc(); // the edit lands under the old name first, then the file moves
+  const dir = repoFileDir();
+  const newPath = dir ? `${dir}/${fileName}` : fileName;
+  const r = await fetch(`${submoduleEntriesUrl()}/move`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: `${activeSubmodule}/${repoFile.path}`, to: `${activeSubmodule}/${newPath}` }),
+  });
+  if (r.ok) {
+    repoFile.path = newPath;
+    renderRepoFileMeta();
+    saveStatus.style.color = "var(--success)";
+    saveStatus.textContent = `Renamed to ${fileName}.`;
+    renderCurrentView();
+  } else {
+    // inline, not a toast: the editor is a modal and a toast would sit behind it
+    const detail = (await r.json().catch(() => ({}))).detail;
+    saveStatus.style.color = "var(--danger)";
+    saveStatus.textContent = (typeof detail === "string" && detail) || "Could not rename this file.";
+  }
+}
+
+async function deleteRepoFile() {
+  if (!confirm(`Delete ${repoFile.path.split("/").pop()}? This becomes a commit on the repository (the history keeps it).`)) return;
+  const r = await fetch(`${submoduleEntriesUrl()}?path=${encodeURIComponent(`${activeSubmodule}/${repoFile.path}`)}`, { method: "DELETE" });
+  if (r.ok) {
+    cancelPendingAutosave(); // nothing left to flush on close — the file's gone
+    docDirty = false;
+    editorDialog.close();
+    renderCurrentView();
+  } else {
+    const detail = (await r.json().catch(() => ({}))).detail;
+    saveStatus.style.color = "var(--danger)";
+    saveStatus.textContent = (typeof detail === "string" && detail) || "Could not delete this file.";
+  }
 }
 
 function leaveRepoFileMode() {
@@ -3701,19 +3821,23 @@ async function openRepoFile(repoPath) {
   currentId = null;
   const canEdit = currentRoleForScope() !== "guest";
   if (!repoFile) {
-    const controls = [transferOwnerBtn, renameFileBtn, deleteItemBtn, attachNoteBtn, attachFileBtn, historyBtn, nowBtn, presenceIndicator, saveBtn, toggleReadBtn];
+    // only what a repo has no counterpart for: an owner to transfer, a task's Now, who else has it open
+    const controls = [transferOwnerBtn, nowBtn, presenceIndicator];
     repoFile = { hidden: new Map(controls.map((el) => [el, el.hidden])) };
     for (const el of controls) el.hidden = true;
   }
   repoFile.path = repoPath;
   currentVersion = res.headers.get("X-Content-Version") || "";
   docDirty = false;
-  saveBtn.hidden = !canEdit;
-  toggleReadBtn.hidden = !canEdit;
+  // the same toolbar as a note the person can edit (see openItem)
+  for (const el of [saveBtn, toggleReadBtn, attachNoteBtn, attachFileBtn, renameFileBtn, deleteItemBtn]) el.hidden = !canEdit;
+  historyBtn.hidden = false;
+  renameFileBtn.onclick = renameRepoFile;
+  deleteItemBtn.onclick = deleteRepoFile;
   cm.setValue(text);
   saveStatus.textContent = "";
   hideEditorBanner();
-  metaSummary.innerHTML = `<span class="meta-title type-title-m">${escapeAttr(repoPath.split("/").pop())}</span><span class="meta-id">git repository · ${escapeAttr(activeSubmodule)}/${escapeAttr(repoPath)}</span>`;
+  renderRepoFileMeta();
   attachmentViewerDialog.close();
   setFullscreen(false);
   if (!editorDialog.open) editorDialog.showModal();
