@@ -1179,12 +1179,17 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .user-picker-option .muted { font-size: 11px; }
 .user-picker-empty { padding: 8px 10px; font-size: 12px; color: var(--on-surface-variant); }
 
-#panes { flex: 1; display: flex; min-height: 0; }
+/* min-width: 0 — otherwise the two columns never get narrower than their widest
+   content (a long display equation) and push the preview out of the dialog */
+#panes { flex: 1; display: flex; min-height: 0; min-width: 0; }
 #editor-pane, #preview-pane { flex: 1; min-width: 0; min-height: 240px; overflow: auto; }
 #editor-pane { border-right: 1px solid var(--border); }
 #editor-pane.hidden { display: none; }
 #preview { padding: 14px 20px 28px; line-height: 1.65; overflow-wrap: anywhere; } /* fills its pane — no centred 720px column with wide margins */
 #preview h1, #preview h2, #preview h3 { font-family: "IBM Plex Serif", Georgia, serif; font-weight: 600; line-height: 1.3; }
+/* a display equation wider than the column scrolls on its own instead of widening the page */
+#preview .katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+#preview pre { overflow-x: auto; }
 #preview code, #preview pre { font-family: "IBM Plex Mono", ui-monospace, monospace; }
 
 .CodeMirror { height: auto; min-height: 240px; font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Consolas, monospace; font-size: 13px; background: var(--surface); color: var(--on-surface); }
