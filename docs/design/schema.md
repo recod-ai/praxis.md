@@ -280,7 +280,8 @@ the template picker), rather than a blank body.
 **Editable from the app itself**, not just by hand on disk: the "New item"
 dialog's template picker has a pencil icon (edit the selected template) and
 a "+" (create a new one for the current type), both opening the same
-plain-textarea editor dialog over `GET`/`PUT /api/templates/{type}/{name}`.
+editor dialog over `GET`/`PUT /api/templates/{type}/{name}` — the same
+Markdown editor (CodeMirror, `createMarkdownEditor`) as notes and tasks.
 Global, not scoped to a project/kb — same trust level the rest of this app
 already gives any logged-in member (there's no site-admin concept anywhere
 else to gate it behind instead) — and, being under `workspace/`, every edit
@@ -488,7 +489,11 @@ editor exposes.
 
 **Autosave**: body edits save automatically ~1.5s after the last
 keystroke (capped at 8s of continuous typing), and flush immediately if
-the editor is closed before that.
+the editor is closed before that. One save path (`saveCurrentDoc`) for
+every document the editor opens — a workspace item or a note of a
+submodule's repo: same merge of concurrent edits, same conflict markers to
+resolve on screen (saving paused while any remain), same prompt before
+discarding an edit that couldn't be saved.
 
 **Math**: the render pane supports math notation (`$...$` inline,
 `$$...$$` block) via KaTeX.

@@ -368,9 +368,10 @@
       <label>Name
         <input type="text" id="template-editor-name" placeholder="e.g. systematic_review" />
       </label>
-      <label>Content (Markdown)
-        <textarea id="template-editor-body" rows="14" spellcheck="false"></textarea>
-      </label>
+      <div class="template-editor-field">
+        <span id="template-editor-body-label">Content (Markdown)</span>
+        <textarea id="template-editor-body" aria-labelledby="template-editor-body-label"></textarea>
+      </div>
       <div class="dialog-actions">
         <span id="template-editor-status"></span>
         <button type="button" id="template-editor-cancel">Cancel</button>

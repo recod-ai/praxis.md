@@ -4,17 +4,35 @@
 // so this order matters) ---
 
 const root = document.documentElement;
+
+// Every Markdown editing surface in the app (notes, tasks, repo notes,
+// templates) is one of these — same CodeMirror setup, same theme switching —
+// instead of each dialog bringing its own kind of text box.
+const markdownEditors = [];
+
+function cmThemeFor(theme) {
+  return theme === "dark" ? "material-darker" : "default";
+}
+
+function createMarkdownEditor(textarea, options = {}) {
+  const editor = CodeMirror.fromTextArea(textarea, {
+    mode: "markdown",
+    lineWrapping: true,
+    theme: cmThemeFor(root.getAttribute("data-theme")),
+    ...options,
+  });
+  markdownEditors.push(editor);
+  return editor;
+}
+
 const editorDialog = document.getElementById("editor-dialog");
 const editorEl = document.getElementById("editor");
-const cm = CodeMirror.fromTextArea(editorEl, {
-  mode: "markdown",
+const cm = createMarkdownEditor(editorEl, {
   placeholder: "Start writing here — Markdown, and $math$ works too.",
-  lineWrapping: true,
   // F04: measure the whole document so the editor can grow to its content
   // (short items no longer open at a fixed 88vh, half-empty) — see the
   // #editor-dialog[open] / .CodeMirror auto-height rules in style.css.
   viewportMargin: Infinity,
-  theme: root.getAttribute("data-theme") === "dark" ? "material-darker" : "default",
 });
 
 // --- theme ---
@@ -27,7 +45,7 @@ function applyTheme(theme) {
     ? '<span class="material-symbols-outlined" aria-hidden="true">dark_mode</span> Dark'
     : '<span class="material-symbols-outlined" aria-hidden="true">light_mode</span> Light';
   themeToggle.setAttribute("aria-label", `Switch to ${theme === "dark" ? "light" : "dark"} theme`);
-  cm.setOption("theme", theme === "dark" ? "material-darker" : "default");
+  for (const editor of markdownEditors) editor.setOption("theme", cmThemeFor(theme));
 }
 
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -473,9 +491,11 @@ let activeNav = "home"; // "home" | "project-tasks:<slug>" | "project-knowledge:
 let itemsCache = [];
 let currentId = null;
 // While the editor dialog holds a note of a submodule's git repo instead of a
-// praxis.md item: {path (inside the repo), version, dirty, hidden (controls to restore)}. See openRepoFile.
+// praxis.md item: {path (inside the repo), hidden (controls to restore)}. See openRepoFile.
+// Either way the editing itself (autosave, merge, conflicts) is the same — see saveCurrentDoc.
 let repoFile = null;
-let currentVersion = null; // the body's blob version last seen from the server — sent back on save so a concurrent edit can be merged instead of overwritten, see saveCurrentItem
+let currentVersion = null; // the open document's blob version last seen from the server — sent back on save so a concurrent edit can be merged instead of overwritten, see saveCurrentDoc
+let docDirty = false; // the editor holds edits the server hasn't accepted yet
 let currentPermissions = null; // the open item's server-computed permissions (see _get_item) — used by the history panel's Restore button
 let currentView = "home"; // "home" | "list" | "kanban" | "notes-list" | "notes-grid" | "members"
 let homeBucket = null; // "now" | "today" | "this_week" | "others" | "requests" — Home tab; null until the first Home render picks a default (Now if it has anything, else Today)
@@ -723,7 +743,7 @@ function scheduleAutosave() {
   if (!autosavePendingSince) autosavePendingSince = now;
   if (autosaveTimer) clearTimeout(autosaveTimer);
   const wait = Math.min(AUTOSAVE_DELAY, Math.max(0, AUTOSAVE_MAX_WAIT - (now - autosavePendingSince)));
-  autosaveTimer = setTimeout(saveCurrentItem, wait);
+  autosaveTimer = setTimeout(saveCurrentDoc, wait);
 }
 
 function cancelPendingAutosave() {
@@ -734,25 +754,54 @@ function cancelPendingAutosave() {
 
 let saveInFlight = false;
 
-async function saveCurrentItem() {
+// Where the open document is saved: a praxis.md item, or a note of a
+// submodule's repo (a commit there). Both answer the same way — {version,
+// merged, body} on success, 409 {conflict, version, merged_body} on
+// overlapping edits — so everything after the request is shared.
+function docSaveRequest(text) {
+  if (repoFile) {
+    return { url: submoduleFileBase(), body: { path: `${activeSubmodule}/${repoFile.path}`, content: text, base: currentVersion } };
+  }
+  return { url: `${itemsBaseUrl()}/${currentId}`, body: { body: text, base_version: currentVersion } };
+}
+
+function hasConflictMarkers(text) {
+  return /^<<<<<<< /m.test(text) && /^>>>>>>> /m.test(text);
+}
+
+// A merge replaces the text under the cursor — keep the cursor and scroll where they were, instead of jumping to the top.
+function setEditorTextKeepingPlace(text) {
+  const cursor = cm.getCursor();
+  const scroll = cm.getScrollInfo();
+  cm.setValue(text);
+  cm.setCursor(cursor);
+  cm.scrollTo(scroll.left, scroll.top);
+}
+
+async function saveCurrentDoc() {
   cancelPendingAutosave();
-  if (repoFile) return saveRepoFile();
-  if (!currentId) return;
+  const doc = repoFile || currentId;
+  if (!doc) return;
   if (saveInFlight) {
     // still typing while the previous autosave is in transit — don't fire a
     // second overlapping PUT (could apply out of order); try again shortly
     scheduleAutosave();
     return;
   }
+  const sent = cm.getValue();
+  // never save a half-resolved merge — saving resumes once the markers are gone
+  if (hasConflictMarkers(sent)) return;
   saveInFlight = true;
   saveStatus.style.color = "var(--on-surface-variant)";
   saveStatus.textContent = "Saving…";
+  const { url, body } = docSaveRequest(sent);
   try {
-    const res = await fetch(`${itemsBaseUrl()}/${currentId}`, {
+    const res = await fetch(url, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ body: cm.getValue(), base_version: currentVersion }),
+      body: JSON.stringify(body),
     });
+    if ((repoFile || currentId) !== doc) return; // the dialog moved on to another document meanwhile
     if (res.ok) {
       const result = await res.json();
       currentVersion = result.version;
@@ -761,57 +810,72 @@ async function saveCurrentItem() {
         // the two edits automatically (no overlapping lines), so the
         // editor's content is replaced with the merged result rather than
         // silently diverging from what's now on disk
-        cm.setValue(result.body);
+        setEditorTextKeepingPlace(result.body);
+        docDirty = false;
         saveStatus.style.color = "var(--on-surface-variant)";
-        saveStatus.textContent = "Saved.";
         showEditorBanner("Merged automatically with another edit made at the same time.", "info", [
           { label: "Dismiss", onClick: hideEditorBanner },
         ]);
       } else {
+        docDirty = cm.getValue() !== sent; // typed more while it was saving → the next autosave takes it
+        if (docDirty) scheduleAutosave();
+        else hideEditorBanner();
         saveStatus.style.color = "var(--success)";
-        saveStatus.textContent = "Saved.";
       }
-      await loadItems();
-    } else if (res.status === 409) {
-      const err = await res.json();
-      const detail = err.detail;
-      if (detail && detail.conflict) {
+      saveStatus.textContent = "Saved.";
+      if (!repoFile) await loadItems();
+    } else {
+      const detail = (await res.json().catch(() => ({}))).detail;
+      if (res.status === 409 && detail && detail.conflict) {
         // a real conflict: two overlapping edits — drop git's own conflict
         // markers into the editor for the user to resolve by hand, same as
         // resolving a merge conflict on the command line
         currentVersion = detail.version;
-        cm.setValue(detail.merged_body || detail.current_body || cm.getValue());
+        setEditorTextKeepingPlace(detail.merged_body || detail.current_body || cm.getValue());
+        docDirty = false;
         saveStatus.textContent = "";
-        showEditorBanner(
-          detail.reason || "Someone else edited this note at the same time.",
-          "error",
-          [{ label: "Dismiss", onClick: hideEditorBanner }],
-        );
+        showEditorBanner(detail.reason || "Someone else edited this note at the same time.", "error", [
+          { label: "Dismiss", onClick: hideEditorBanner },
+        ]);
       } else {
         saveStatus.style.color = "var(--danger)";
-        saveStatus.textContent = (detail && detail.reason) || detail || "Error while saving.";
+        saveStatus.textContent = (detail && detail.reason) || (typeof detail === "string" && detail) || "Error while saving.";
+        docDirty = true;
       }
-    } else {
-      const err = await res.json();
-      saveStatus.style.color = "var(--danger)";
-      saveStatus.textContent = err.detail || "Error while saving.";
     }
+  } catch {
+    saveStatus.style.color = "var(--danger)";
+    saveStatus.textContent = "Could not reach the server — will retry.";
+    scheduleAutosave();
   } finally {
     saveInFlight = false;
   }
+}
+
+// a pending autosave is flushed on close; only an edit that failed to save (or an unresolved merge) is worth asking about
+function docNeedsConfirm() {
+  return docDirty && (!autosaveTimer || hasConflictMarkers(cm.getValue()));
+}
+
+// Before the editor drops the open document (close, or another one opens):
+// flush what's pending, and ask before discarding what couldn't be saved.
+async function readyToLeaveDoc() {
+  if (!editorDialog.open) return true; // already left — closing flushed it (see the "close" handler below)
+  if (autosaveTimer) await saveCurrentDoc();
+  return !docNeedsConfirm() || confirm("Your last changes to this note weren't saved. Discard them?");
 }
 
 // close via the × button, backdrop click, or Escape all end up here — flush
 // whatever's still pending instead of silently dropping the last few
 // keystrokes before the debounce would've fired
 editorDialog.addEventListener("close", () => {
-  if (autosaveTimer) saveCurrentItem();
+  if (autosaveTimer) saveCurrentDoc();
   stopPresence();
   leaveRepoFileMode();
 });
-// Escape would drop unsaved repo-file edits without asking
+// Escape would drop unsaved edits without asking
 editorDialog.addEventListener("cancel", (e) => {
-  if (repoFileNeedsConfirm() && !confirm("Your last changes to this note weren't saved. Discard them?")) e.preventDefault();
+  if (docNeedsConfirm() && !confirm("Your last changes to this note weren't saved. Discard them?")) e.preventDefault();
 });
 
 // --- real-time: presence + live updates (SSE) ---
@@ -847,7 +911,7 @@ function connectScopeEvents() {
       return; // a keep-alive comment line, or something unparseable — ignore either way
     }
     if (data.type === "item_changed") {
-      if (data.by === currentUser()) return; // our own save — already handled by saveCurrentItem's own response
+      if (data.by === currentUser()) return; // our own save — already handled by saveCurrentDoc's own response
       loadItems();
       if (data.id && data.id === currentId) showRemoteUpdateBanner();
     } else if (data.type === "presence" && data.item_id === currentId) {
@@ -989,23 +1053,16 @@ closeOnBackdropClick(historyDialog);
 
 cm.on("change", (instance, changeObj) => {
   renderPreview();
-  if (changeObj.origin === "setValue") return; // openItem() loading content, not a real edit
-  if (repoFile) {
-    repoFile.dirty = true;
-    saveStatus.style.color = "var(--on-surface-variant)";
-    if (hasConflictMarkers(cm.getValue())) {
-      // never push a half-resolved merge to a shared repo — saving resumes once the markers are gone
-      saveStatus.textContent = "Resolve the conflict markers to save";
-      return;
-    }
-    saveStatus.textContent = "Unsaved changes…";
-    scheduleAutosave();
-    return;
-  }
+  if (changeObj.origin === "setValue") return; // a document loading (or a merge landing), not a real edit
+  docDirty = true;
   // reset color explicitly — otherwise this neutral status can render in
   // whatever color a *previous* save cycle left behind (e.g. still red from
   // an earlier failed save), misreporting the current state as an error
   saveStatus.style.color = "var(--on-surface-variant)";
+  if (hasConflictMarkers(cm.getValue())) {
+    saveStatus.textContent = "Resolve the conflict markers to save";
+    return;
+  }
   saveStatus.textContent = "Unsaved changes…";
   scheduleAutosave();
 });
@@ -1050,7 +1107,7 @@ fullscreenBtn.addEventListener("click", () => {
 });
 
 document.getElementById("editor-close").addEventListener("click", () => {
-  if (repoFileNeedsConfirm() && !confirm("Your last changes to this note weren't saved. Discard them?")) return;
+  if (docNeedsConfirm() && !confirm("Your last changes to this note weren't saved. Discard them?")) return;
   editorDialog.close();
 });
 
@@ -1401,18 +1458,18 @@ function updateHeaderStatusColor() {
 headerStatus.addEventListener("change", updateHeaderStatusColor);
 
 async function openItem(id) {
-  // switching to a different item while the dialog is already open (a
+  // switching to a different document while the dialog is already open (a
   // parent/subtask/reference link, all added after body-only editing
   // existed) would otherwise silently drop whatever hadn't autosaved yet
-  if (currentId && currentId !== id && autosaveTimer) {
-    await saveCurrentItem();
-  }
+  if ((repoFile || (currentId && currentId !== id)) && !(await readyToLeaveDoc())) return;
 
   const res = await fetch(`${itemsBaseUrl()}/${id}`);
   if (!res.ok) return;
   const data = await res.json();
+  leaveRepoFileMode();
   currentId = id;
   currentVersion = data.version;
+  docDirty = false;
   cancelPendingAutosave(); // e.g. reopening the same item right after a transfer-ownership call
   cm.setValue(data.body);
   saveStatus.textContent = "";
@@ -1504,7 +1561,7 @@ async function openItem(id) {
   startPresence(id);
 }
 
-saveBtn.addEventListener("click", () => (repoFile ? saveRepoFile() : saveCurrentItem()));
+saveBtn.addEventListener("click", saveCurrentDoc);
 
 // --- nav tree (Home / Projects / Note Bases, ClickUp-style) ---
 
@@ -3617,17 +3674,12 @@ async function openSubmoduleFile(repoPath) {
 }
 
 // --- a markdown file of a submodule's repo, in the same editor as any note ---
-// (CodeMirror, preview, read mode, fullscreen). What's different: no item
-// header/ownership/history, no autosave — Save makes a commit on the repository
-// itself (server side, PUT .../submodule-file), refused if the file changed there.
+// (CodeMirror, preview, read mode, fullscreen, autosave with merge — see
+// saveCurrentDoc). What's different: no item header/ownership/history, and
+// each save is a commit on the repository itself (PUT .../submodule-file).
 
 function submoduleFileBase() {
   return scope.type === "project" ? `/api/projects/${scope.slug}/submodule-file` : `/api/knowledge-bases/${scope.slug}/submodule-file`;
-}
-
-// a pending autosave is flushed on close; only an edit that failed to save (or an unresolved merge) is worth asking about
-function repoFileNeedsConfirm() {
-  return !!(repoFile && repoFile.dirty && (!autosaveTimer || hasConflictMarkers(cm.getValue())));
 }
 
 function leaveRepoFileMode() {
@@ -3637,18 +3689,13 @@ function leaveRepoFileMode() {
 }
 
 async function openRepoFile(repoPath) {
-  if (repoFile) {
-    if (autosaveTimer) await saveCurrentItem(); // what's pending is saved, not dropped
-    if (repoFile.dirty && !confirm("Your last changes to this note weren't saved. Discard them?")) return;
-  }
+  if ((repoFile || currentId) && !(await readyToLeaveDoc())) return;
   const res = await fetch(submoduleFileUrl(repoPath));
   if (!res.ok) {
     showToast((await res.json().catch(() => ({}))).detail || "Could not open this file.", "error");
     return;
   }
   const text = await res.text();
-  const version = res.headers.get("X-Content-Version") || "";
-  if (autosaveTimer) await saveCurrentItem(); // an item that was open keeps its own pending edits
   cancelPendingAutosave();
   stopPresence();
   currentId = null;
@@ -3659,8 +3706,8 @@ async function openRepoFile(repoPath) {
     for (const el of controls) el.hidden = true;
   }
   repoFile.path = repoPath;
-  repoFile.version = version;
-  repoFile.dirty = false;
+  currentVersion = res.headers.get("X-Content-Version") || "";
+  docDirty = false;
   saveBtn.hidden = !canEdit;
   toggleReadBtn.hidden = !canEdit;
   cm.setValue(text);
@@ -3674,87 +3721,6 @@ async function openRepoFile(repoPath) {
     setReadMode(!canEdit);
     renderPreview();
   });
-}
-
-// A merge replaces the text under the cursor — keep the cursor and scroll where they were, instead of jumping to the top.
-function setEditorTextKeepingPlace(text) {
-  const cursor = cm.getCursor();
-  const scroll = cm.getScrollInfo();
-  cm.setValue(text);
-  cm.setCursor(cursor);
-  cm.scrollTo(scroll.left, scroll.top);
-}
-
-function hasConflictMarkers(text) {
-  return /^<<<<<<< /m.test(text) && /^>>>>>>> /m.test(text);
-}
-
-// Autosave (and the Save button) for a note of the repo: each save is a commit
-// there. If someone changed the file meanwhile the server merges the two edits
-// (the text is replaced by the merge); overlapping lines come back with conflict
-// markers to resolve on screen — the same flow as a normal note.
-async function saveRepoFile() {
-  const rf = repoFile;
-  if (!rf) return;
-  if (saveInFlight) {
-    scheduleAutosave(); // typing continues while the previous save is in transit — try again shortly
-    return;
-  }
-  if (hasConflictMarkers(cm.getValue())) return;
-  saveInFlight = true;
-  saveStatus.style.color = "var(--on-surface-variant)";
-  saveStatus.textContent = "Saving to the repository…";
-  const sent = cm.getValue();
-  try {
-    const res = await fetch(submoduleFileBase(), {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: `${activeSubmodule}/${rf.path}`, content: sent, base: rf.version }),
-    });
-    if (repoFile !== rf) return; // the dialog moved on to another file meanwhile
-    if (res.ok) {
-      const result = await res.json();
-      rf.version = result.version;
-      if (result.merged) {
-        // git merged the two edits (no overlapping lines) — show what is now on the repository
-        setEditorTextKeepingPlace(result.body);
-        rf.dirty = false;
-        saveStatus.style.color = "var(--on-surface-variant)";
-        saveStatus.textContent = "Saved.";
-        showEditorBanner("Merged automatically with another edit made at the same time.", "info", [
-          { label: "Dismiss", onClick: hideEditorBanner },
-        ]);
-      } else {
-        rf.dirty = cm.getValue() !== sent; // typed more while it was saving → the next autosave takes it
-        if (rf.dirty) scheduleAutosave();
-        else hideEditorBanner();
-        saveStatus.style.color = "var(--success)";
-        saveStatus.textContent = "Saved to the repository.";
-      }
-    } else {
-      const detail = (await res.json().catch(() => ({}))).detail;
-      if (res.status === 409 && detail && detail.conflict) {
-        // overlapping edits: git's conflict markers go into the editor to resolve by hand
-        rf.version = detail.version;
-        setEditorTextKeepingPlace(detail.merged_body || detail.current_body || cm.getValue());
-        rf.dirty = false;
-        saveStatus.textContent = "";
-        showEditorBanner(detail.reason || "Someone else edited this note at the same time.", "error", [
-          { label: "Dismiss", onClick: hideEditorBanner },
-        ]);
-      } else {
-        saveStatus.style.color = "var(--danger)";
-        saveStatus.textContent = (typeof detail === "string" && detail) || "Could not save to the repository.";
-        rf.dirty = true;
-      }
-    }
-  } catch {
-    saveStatus.style.color = "var(--danger)";
-    saveStatus.textContent = "Could not reach the server — will retry.";
-    scheduleAutosave();
-  } finally {
-    saveInFlight = false;
-  }
 }
 
 // a link inside the preview to another file of the same repo opens it in place
@@ -4280,7 +4246,10 @@ async function openCreateDialog(opts) {
 const templateEditorDialog = document.getElementById("template-editor-dialog");
 const templateEditorTitle = document.getElementById("template-editor-title");
 const templateEditorName = document.getElementById("template-editor-name");
-const templateEditorBody = document.getElementById("template-editor-body");
+// same Markdown editor as notes (see createMarkdownEditor), not a bare textarea
+const templateEditor = createMarkdownEditor(document.getElementById("template-editor-body"), {
+  placeholder: "Markdown the new item starts with — frontmatter, headings, $math$…",
+});
 const templateEditorStatus = document.getElementById("template-editor-status");
 const templateEditBtn = document.getElementById("template-edit-btn");
 
@@ -4290,9 +4259,10 @@ document.getElementById("template-new-btn").addEventListener("click", () => {
   templateEditorTitle.textContent = `New ${pendingCreateType} template`;
   templateEditorName.value = "";
   templateEditorName.disabled = false;
-  templateEditorBody.value = "";
+  templateEditor.setValue("");
   templateEditorStatus.textContent = "";
   templateEditorDialog.showModal();
+  templateEditor.refresh(); // laid out while the dialog was closed — remeasure now that it's visible
   templateEditorName.focus();
 });
 
@@ -4306,12 +4276,13 @@ templateEditBtn.addEventListener("click", async () => {
   // than rename the existing one, so this stays disabled to avoid that
   // surprise; delete + re-create under a new name if that's really wanted.
   templateEditorName.disabled = true;
-  templateEditorBody.value = "";
+  templateEditor.setValue("");
   templateEditorStatus.textContent = "Loading…";
   templateEditorDialog.showModal();
+  templateEditor.refresh();
   const res = await fetch(`/api/templates/${pendingCreateType}/${encodeURIComponent(name)}`);
   if (res.ok) {
-    templateEditorBody.value = (await res.json()).body;
+    templateEditor.setValue((await res.json()).body);
     templateEditorStatus.textContent = "";
   } else {
     templateEditorStatus.textContent = "Could not load this template.";
@@ -4331,7 +4302,7 @@ document.getElementById("template-editor-form").addEventListener("submit", async
   const res = await fetch(`/api/templates/${pendingCreateType}/${encodeURIComponent(name)}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ body: templateEditorBody.value }),
+    body: JSON.stringify({ body: templateEditor.getValue() }),
   });
   if (res.ok) {
     const saved = await res.json();
