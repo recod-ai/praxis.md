@@ -498,6 +498,11 @@ discarding an edit that couldn't be saved.
 **Math**: the render pane supports math notation (`$...$` inline,
 `$$...$$` block) via KaTeX.
 
+**Image width**: an image is never wider than the preview column; a width
+goes at the end of its alt text, Obsidian-style — `![plot|400](…)` (pixels) or
+`![plot|50%](…)` (of the column). Plain Markdown otherwise, so the file still
+reads fine anywhere else (the `|400` just stays in the alt text there).
+
 ### Notes: folders and two views
 
 Unlike tasks, notes can be organized into real folders — plain directories

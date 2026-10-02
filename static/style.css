@@ -1187,6 +1187,8 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 #editor-pane.hidden { display: none; }
 #preview { padding: 14px 20px 28px; line-height: 1.65; overflow-wrap: anywhere; } /* fills its pane — no centred 720px column with wide margins */
 #preview h1, #preview h2, #preview h3 { font-family: "IBM Plex Serif", Georgia, serif; font-weight: 600; line-height: 1.3; }
+/* an image is never wider than the column; ![alt|400](…) / ![alt|50%](…) set a width (see renderMarkdownWithMath) */
+#preview img { max-width: 100%; height: auto; }
 /* a display equation wider than the column scrolls on its own instead of widening the page */
 #preview .katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
 #preview pre { overflow-x: auto; }

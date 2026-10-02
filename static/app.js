@@ -564,6 +564,21 @@ const historyList = document.getElementById("history-list");
 const historyStatus = document.getElementById("history-status");
 const historyCloseBtn = document.getElementById("history-close");
 
+// An image's width, Obsidian-style, at the end of its alt text: ![plot|400](…)
+// is 400px wide, ![plot|50%](…) half the column. Without it an image is as
+// wide as it is, never wider than the column (see #preview img in style.css).
+const IMAGE_WIDTH_RE = /^(.*?)\s*\|\s*(\d{1,4}%?)\s*$/;
+marked.use({
+  renderer: {
+    image(href, title, text) {
+      const m = IMAGE_WIDTH_RE.exec(text || "");
+      if (!m || href == null) return false; // marked's own <img>
+      const titleAttr = title ? ` title="${title}"` : "";
+      return `<img src="${href}" alt="${m[1]}" width="${m[2]}"${titleAttr}>`;
+    },
+  },
+});
+
 function renderMarkdownWithMath(source, sanitize) {
   const mathBlocks = [];
   const stash = (expr, displayMode) => {
@@ -3627,7 +3642,7 @@ function submoduleKindFor(name) {
 // and images only to http(s)/relative/mailto (images also to inline pictures)
 // — no script, no event handlers, no javascript: URLs, no iframes or forms.
 const SAFE_TAGS = new Set(["A", "P", "BR", "HR", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "LI", "BLOCKQUOTE", "PRE", "CODE", "EM", "STRONG", "DEL", "S", "B", "I", "U", "SUP", "SUB", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "IMG", "SPAN", "DIV", "INPUT", "DETAILS", "SUMMARY", "KBD"]);
-const SAFE_ATTRS = new Set(["href", "src", "alt", "title", "colspan", "rowspan", "align", "start", "type", "checked", "disabled"]);
+const SAFE_ATTRS = new Set(["href", "src", "alt", "title", "colspan", "rowspan", "align", "start", "type", "checked", "disabled", "width"]);
 
 function sanitizeRepoHtml(html, fileDir) {
   const tpl = document.createElement("template");
@@ -3653,6 +3668,7 @@ function sanitizeRepoHtml(html, fileDir) {
         if (!SAFE_ATTRS.has(attr.name)) el.removeAttribute(attr.name);
       }
       if (el.tagName === "INPUT" && el.getAttribute("type") !== "checkbox") { el.remove(); continue; }
+      if (el.hasAttribute("width") && !/^\d{1,4}%?$/.test(el.getAttribute("width"))) el.removeAttribute("width");
       if (el.tagName === "IMG") {
         const src = el.getAttribute("src") || "";
         if (/^https?:\/\//i.test(src)) { /* remote picture, as in any note */ }
