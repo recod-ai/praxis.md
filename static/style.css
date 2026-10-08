@@ -1497,3 +1497,13 @@ dialog form { display: flex; flex-direction: column; gap: 12px; padding: 20px; m
 .person-chip .role-badge { margin-left: 6px; }
 .fs-section[hidden] { display: none; }
 .role-badge[hidden] { display: none; }
+
+/* Research workflow (docs/design/schema.md#research-workflow) */
+.header-field-text textarea, #header-artifact-type, #header-kind, #header-evidence-add { width: 100%; box-sizing: border-box; font-size: 13px; }
+.header-field-text textarea { resize: vertical; font-family: inherit; }
+#new-form textarea { width: 100%; box-sizing: border-box; resize: vertical; font-family: inherit; }
+.research-line { display: block; font-size: 12px; color: var(--on-surface-variant); margin-top: 3px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.research-line .material-symbols-outlined { font-size: 14px; vertical-align: -2px; }
+.badge-orphan { background: var(--error-container, #ffdad6); color: var(--on-error-container, #410002); font-weight: 700; }
+.badge-kind { background: var(--tertiary-container, #ffd9e8); color: var(--on-tertiary-container, #31111d); }
+#status-kind-label { flex-direction: row; align-items: center; gap: 8px; }

@@ -32,7 +32,8 @@ workspace/
   users/
     <username>.yml       # optional profile: full_name, photo, email — see Login
   templates/
-    task/, knowledge/    # editable starter files — see Templates
+    task/, knowledge/,   # editable starter files — see Templates
+    investigation/, artifact/   # research workflow only — see Research workflow
 ```
 
 ## Projects
@@ -253,11 +254,18 @@ someone already edited or added):
 workspace/templates/
   task/
     research_question.md
+    engineering.md
   knowledge/
     experiment.md
     lit_review.md
     report.md
     paper_draft.md
+  investigation/              # research workflow — see Research workflow
+    investigation.md
+  artifact/
+    paper.md
+    patent.md
+    release.md
 ```
 
 Creation flow: **Create → Task → Research Question** copies the content of
@@ -707,6 +715,103 @@ attachment viewer. Clone URLs are shown as https and ssh
 
 A submodule repo is created **without** any initial file (no README): just
 one empty commit, because `git submodule add` refuses a repo with none.
+
+## Research workflow
+
+An opt-in, per-project way of working for the lab's hypothesis-driven
+protocol: no engineering effort exists in a vacuum — every task serves an
+open research question. Turned on from the project's Settings
+(**Research workflow**, admin-only, `PUT /api/projects/{slug}/workflow`,
+`workflow: research` in `project.yml`); personal projects can't use it.
+
+It adds no new item type. A research project's tasks come in three
+**kinds**, a `kind:` field on an ordinary `type: task` — so status,
+Kanban, owner/assigned_to, Now, status requests, history and mirroring all
+work unchanged:
+
+```yaml
+kind: investigation          # the research line — what we want to find out
+hypothesis: "Does noise in activations prevent co-adaptation?"
+proof_criterion: "Lower variance of hidden-layer weights"
+
+kind: task                   # engineering only, no hypothesis
+parent: task-2026-014        # must be an investigation
+
+kind: artifact               # consolidates finished investigations
+artifact_type: paper         # paper | patent | release
+evidence: [task-2026-014, task-2026-031]   # investigations only
+```
+
+A task without `kind:` (every task from before the workflow) counts as a
+plain `task`. Fields that drive something (kind, hypothesis, proof
+criterion, artifact type, evidence) are header fields, owner-edited in the
+header panel and shown on cards; prose (context, methodology, the outcome
+report, central problem, core claims) lives in the body, from templates
+(below). `evidence` is a list, not `parent`, because one artifact
+consolidates several investigations.
+
+**The one hard rule** (`_check_task_parent`, main.py): a `kind: task` must
+have an investigation as `parent` — refused on create, and on a header
+save that changes kind or parent. A task from before the workflow was
+turned on is only checked once someone changes either, so it can still
+move along its board meanwhile; the UI flags it with a "no investigation"
+badge. Turning an investigation into another kind while tasks still hang
+off it is refused too (409). Nothing else is enforced — no gate on closing
+an investigation, no automatic artifact.
+
+The research-only header fields are the one exception to the header's
+full-replace rule: `null`/absent means "leave as is" (`HeaderUpdateRequest`),
+so callers that rebuild a header from an item without knowing about them —
+a Kanban drag, an accepted status request — can't wipe them.
+
+**Boards and statuses**: the sidebar shows **Investigations / Tasks /
+Artifacts / Notes** under a research project (instead of Tasks / Notes),
+each board with its own List/Kanban and its own status list — `statuses:`
+for tasks, `kind_statuses: {investigation: [...], artifact: [...]}` for the
+others (`config.get_statuses(slug, kind)`), edited one board at a time in
+Settings. Defaults (`config.DEFAULT_KIND_STATUSES`):
+
+```
+investigation: proposal → in_progress → outcome → done
+task:          backlog → in_progress → done
+artifact:      drafting → polishing → internal_review → submitted
+```
+
+Colors and the archived flag stay keyed by status name, shared across
+boards (`in_progress` looks the same everywhere). Turning the workflow on
+for a project still on the implicit six-status default writes that list out
+first if any task uses a status the new task default lacks, so nothing
+loses its column. Turning it off writes `workflow: none` (the key is never
+dropped — see below) and leaves `kind:` and `kind_statuses:` in the files;
+every task is a plain task again until it's turned back on. A new project
+starts with `workflow: none`.
+
+**Migration of existing projects** (`_migrate_projects_to_research`, at
+startup): a project with no `workflow:` key at all predates the workflow, and
+is moved into it once — every task it has becomes an investigation (so none
+is left an orphan task), the status list those tasks already use becomes the
+Investigations board's (`kind_statuses.investigation`), and Tasks starts from
+the default list (`config.adopt_research_workflow`). Committed as the
+`praxis` user. Personal projects are never migrated. An encrypted project
+that's sealed at startup is migrated on its next unlock instead.
+
+**Links in the header panel**: an investigation lists its **Tasks** (with
+**+ Add task**) and the artifacts **citing** it; a task's Main task is
+labeled **Investigation** and only offers investigations; an artifact has
+**Evidence** chips instead of a parent.
+
+**Home → To close** (`GET /api/me/to-close`): investigations you own whose
+tasks are all in the task board's last status while the investigation
+itself isn't in its own last one — time to write the outcome report. The
+tab only shows up when there's something in it.
+
+**Templates**: `workspace/templates/investigation/investigation.md`
+(context and methodology, optional, for paper-level questions; the outcome
+report — direct answer, surprises, technical evidence, IP/publication
+potential), `task/engineering.md`, and `artifact/{paper,patent,release}.md`
+(central problem, 2–3 core claims, plus what each kind of output needs).
+The create dialog picks the template folder by kind
+(`config.template_dir_for`) and preselects the matching one.
 
 ## Task views
 

@@ -134,6 +134,7 @@
           <button data-bucket="this_week">This week</button>
           <button data-bucket="others">Others</button>
           <button data-bucket="requests">Requests <span class="tab-badge tab-badge-alert" id="badge-requests" hidden></span></button>
+          <button data-bucket="to_close" id="home-to-close-tab" hidden>To close <span class="tab-badge" id="badge-to-close" hidden></span></button>
         </div>
         <div id="view-toggle" hidden>
           <button data-view="list" class="active">List</button>
@@ -172,8 +173,23 @@
           <button type="button" id="scope-name-save" class="btn-tonal">Save</button>
         </div>
       </div>
+      <div id="scope-workflow-fields" hidden>
+        <h3 class="type-title-s" style="margin:16px 0 6px">Research workflow</h3>
+        <label class="folder-settings-toggle">
+          <input type="checkbox" id="research-workflow-toggle" />
+          Hypothesis-driven: separate Investigations, Tasks and Artifacts — every task must belong to an investigation
+        </label>
+      </div>
       <div id="scope-statuses-fields" hidden>
-        <h3 class="type-title-s" style="margin:16px 0 6px">Task statuses</h3>
+        <h3 class="type-title-s" style="margin:16px 0 6px">Statuses</h3>
+        <label id="status-kind-label" class="header-field" hidden>
+          <span>Board</span>
+          <select id="status-kind-select">
+            <option value="investigation">Investigations</option>
+            <option value="task">Tasks</option>
+            <option value="artifact">Artifacts</option>
+          </select>
+        </label>
         <label class="folder-settings-toggle">
           <input type="checkbox" id="show-archived-toggle" />
           Show archived statuses (on the board, list and Home — only for you, in this browser)
@@ -252,6 +268,38 @@
         <button type="button" id="status-request-btn" class="btn-tonal"><span class="material-symbols-outlined icon-inline" aria-hidden="true">forward_to_inbox</span> Ask owner to change…</button>
         <span id="status-request-note" class="muted" hidden></span>
       </div>
+      <div id="header-kind-field" class="header-field" hidden>
+        <label for="header-kind">Kind</label>
+        <select id="header-kind">
+          <option value="investigation">Investigation</option>
+          <option value="task">Task</option>
+          <option value="artifact">Artifact</option>
+        </select>
+      </div>
+      <div id="header-hypothesis-field" class="header-field header-field-text" hidden>
+        <label for="header-hypothesis">Hypothesis</label>
+        <textarea id="header-hypothesis" rows="3" placeholder="What are we trying to find out or prove?"></textarea>
+      </div>
+      <div id="header-proof-field" class="header-field header-field-text" hidden>
+        <label for="header-proof">Proof criterion</label>
+        <textarea id="header-proof" rows="2" placeholder="Which metric, benchmark or log answers it?"></textarea>
+      </div>
+      <div id="header-artifact-type-field" class="header-field" hidden>
+        <label for="header-artifact-type">Artifact type</label>
+        <select id="header-artifact-type">
+          <option value="">— none —</option>
+          <option value="paper">Paper</option>
+          <option value="patent">Patent / IP</option>
+          <option value="release">Software release</option>
+        </select>
+      </div>
+      <div id="header-evidence-field" class="header-field" hidden>
+        <label>Evidence</label>
+        <div class="chip-field-wrap">
+          <div id="header-evidence-chips" class="chip-list"></div>
+          <select id="header-evidence-add"></select>
+        </div>
+      </div>
       <div id="header-due-date-field" class="header-field">
         <label for="header-due-date">Due date</label>
         <input type="date" id="header-due-date" />
@@ -275,7 +323,7 @@
           <datalist id="header-tags-datalist"></datalist>
         </div>
       </div>
-      <div class="header-field">
+      <div class="header-field" id="header-parent-field">
         <label id="header-parent-label">Main task</label>
         <div id="header-parent-wrap">
           <select id="header-parent-select"><option value="">— none —</option></select>
@@ -283,11 +331,15 @@
         </div>
       </div>
       <div class="header-field" id="header-children-field">
-        <label>Subtasks</label>
+        <label id="header-children-label">Subtasks</label>
         <div id="header-children-wrap">
           <div id="header-children-list"></div>
           <button type="button" id="add-subtask-btn" hidden>+ Add subtask</button>
         </div>
+      </div>
+      <div class="header-field" id="header-citing-field" hidden>
+        <label>Cited by artifacts</label>
+        <div id="header-citing-list"></div>
       </div>
       <div class="header-field" id="header-related-notes-field">
         <label>Related notes</label>
@@ -343,6 +395,22 @@
     <form id="new-form">
       <label>Title
         <input type="text" id="new-title" required autocomplete="off" />
+      </label>
+      <label id="new-parent-label" hidden>Investigation
+        <select id="new-parent"></select>
+      </label>
+      <label id="new-hypothesis-label" hidden>Hypothesis
+        <textarea id="new-hypothesis" rows="2" placeholder="What are we trying to find out or prove?"></textarea>
+      </label>
+      <label id="new-proof-label" hidden>Proof criterion
+        <textarea id="new-proof" rows="2" placeholder="Which metric, benchmark or log answers it?"></textarea>
+      </label>
+      <label id="new-artifact-type-label" hidden>Artifact type
+        <select id="new-artifact-type">
+          <option value="paper">Paper</option>
+          <option value="patent">Patent / IP</option>
+          <option value="release">Software release</option>
+        </select>
       </label>
       <label id="new-priority-label">Priority (optional)
         <select id="new-priority"></select>

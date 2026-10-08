@@ -485,8 +485,14 @@ scopeIconSelect.addEventListener("change", () => {
   scopeIconPreview.textContent = scopeIconSelect.value;
 });
 
+// a project's task boards, by nav entry — only a research project has more than "tasks"
+const BOARD_KINDS = { investigations: "investigation", tasks: "task", artifacts: "artifact" };
+const BOARD_LABELS = { investigations: "Investigations", tasks: "Tasks", artifacts: "Artifacts" };
+const KIND_LABELS = { investigation: "investigation", task: "task", artifact: "artifact" };
+const ARTIFACT_LABELS = { paper: "Paper", patent: "Patent / IP", release: "Software release" };
+
 let scope = null; // { type: "project" | "kb", slug: string } — null while on Home
-let contentFilter = null; // "tasks" | "knowledge" — which sub-section of the scope we're viewing
+let contentFilter = null; // "investigations" | "tasks" | "artifacts" | "knowledge" — which sub-section of the scope we're viewing
 let activeNav = "home"; // "home" | "project-tasks:<slug>" | "project-knowledge:<slug>" | "kb-knowledge:<slug>" | "kb-settings:<slug>"
 let itemsCache = [];
 let currentId = null;
@@ -498,9 +504,10 @@ let currentVersion = null; // the open document's blob version last seen from th
 let docDirty = false; // the editor holds edits the server hasn't accepted yet
 let currentPermissions = null; // the open item's server-computed permissions (see _get_item) — used by the history panel's Restore button
 let currentView = "home"; // "home" | "list" | "kanban" | "notes-list" | "notes-grid" | "members"
-let homeBucket = null; // "now" | "today" | "this_week" | "others" | "requests" — Home tab; null until the first Home render picks a default (Now if it has anything, else Today)
+let homeBucket = null; // "now" | "today" | "this_week" | "others" | "requests" | "to_close" — Home tab; null until the first Home render picks a default (Now if it has anything, else Today)
 let nowData = { items: [], soft_limit: 3, hard_limit: 20 }; // private focus list, see app/state_db.py
 let requestsData = { received: [], sent: [], attention: 0 }; // status-change requests, visible only to owner and requester
+let toCloseData = []; // investigations whose tasks are all done — see /api/me/to-close
 let scopeConfig = null; // { statuses, members, role } for the current project scope — null for kb/home
 let currentNoteFolder = ""; // relative path under notes root; "" = root — see selectScope/selectHome
 let notesFoldersCache = []; // every folder in the current scope, flat — {path, owner, type, users, remote} (see loadNoteFolders)
@@ -1218,7 +1225,7 @@ function renderMetaSummary(meta) {
   }
   metaSummary.innerHTML =
     `<span class="meta-title type-title-m">${meta.title || meta.id}</span>` +
-    `<span class="meta-id">${meta.type} · ${meta.id}</span>`;
+    `<span class="meta-id">${meta.type === "task" && isResearchScope() ? itemKind(meta) : meta.type} · ${meta.id}</span>`;
 }
 
 // --- header panel: status/due_date/assigned_to/tags/parent, structured —
@@ -1245,7 +1252,15 @@ const addSubtaskBtn = document.getElementById("add-subtask-btn");
 const headerSaveStatus = document.getElementById("header-save-status");
 // headerParentOpenBtn is deliberately excluded — navigating to the parent
 // isn't an edit, so it stays enabled even for non-owners
-const headerFields = [headerStatus, headerDueDate, headerPriority, headerAssignedAdd, headerTagsInput, headerParentSelect];
+const headerKind = document.getElementById("header-kind");
+const headerHypothesis = document.getElementById("header-hypothesis");
+const headerProof = document.getElementById("header-proof");
+const headerArtifactType = document.getElementById("header-artifact-type");
+const headerEvidenceChips = document.getElementById("header-evidence-chips");
+const headerEvidenceAdd = document.getElementById("header-evidence-add");
+const headerCitingList = document.getElementById("header-citing-list");
+const headerFields = [headerStatus, headerDueDate, headerPriority, headerAssignedAdd, headerTagsInput, headerParentSelect,
+  headerKind, headerHypothesis, headerProof, headerArtifactType, headerEvidenceAdd];
 
 let currentItemMeta = null; // working copy — tags/assigned_to are added/removed here before each save
 let headerEditable = false;
@@ -1333,7 +1348,16 @@ const headerParentLabel = document.getElementById("header-parent-label");
 
 function renderParentControl(meta) {
   headerParentLabel.textContent = meta.type === "task" ? "Main task" : "Related task";
-  const candidates = itemsCache.filter((i) => i.type === "task" && i.id !== meta.id);
+  let candidates = itemsCache.filter((i) => i.type === "task" && i.id !== meta.id);
+  // research workflow: a task hangs off an investigation (the server
+  // refuses anything else), an investigation may sit under another one, and
+  // an artifact links investigations through Evidence instead
+  const kind = meta.type === "task" ? effectiveKind(meta) : null;
+  document.getElementById("header-parent-field").hidden = isResearchScope() && kind === "artifact";
+  if (isResearchScope() && kind) {
+    headerParentLabel.textContent = kind === "task" ? "Investigation" : "Parent investigation";
+    candidates = candidates.filter((i) => itemKind(i) === "investigation");
+  }
   headerParentSelect.innerHTML = '<option value="">— none —</option>' +
     candidates.map((i) => `<option value="${i.id}"${i.id === meta.parent ? " selected" : ""}>${i.title || i.id}</option>`).join("");
   headerParentOpenBtn.hidden = !meta.parent;
@@ -1355,9 +1379,79 @@ function renderLinkList(container, items, emptyHint) {
 // subtasks: other TASKS whose Main task points back at this one
 function renderChildrenList(meta) {
   const children = itemsCache.filter((i) => i.type === "task" && i.parent === meta.id);
-  renderLinkList(headerChildrenList, children, "No subtasks yet");
+  const kind = effectiveKind(meta);
+  const research = isResearchScope();
+  // in a research project only an investigation can have tasks under it
+  document.getElementById("header-children-field").hidden = research && kind !== "investigation";
+  document.getElementById("header-children-label").textContent = research ? "Tasks" : "Subtasks";
+  addSubtaskBtn.textContent = research ? "+ Add task" : "+ Add subtask";
+  renderLinkList(headerChildrenList, children, research ? "No tasks yet" : "No subtasks yet");
   addSubtaskBtn.hidden = currentRoleForScope() === "guest";
 }
+
+// --- research workflow fields (see renderHeaderPanel) ---
+
+function renderEvidenceChips() {
+  const evidence = currentItemMeta.evidence || [];
+  headerEvidenceChips.innerHTML = evidence
+    .map((id) => `<span class="tag-chip"><button type="button" class="child-link" data-open="${escapeAttr(id)}">${escapeAttr(itemTitle(id))}</button>` +
+      `${headerEditable ? `<button type="button" data-remove="${escapeAttr(id)}">&times;</button>` : ""}</span>`)
+    .join("") || '<span class="header-empty-hint">No investigations yet</span>';
+  for (const btn of headerEvidenceChips.querySelectorAll("[data-open]")) btn.addEventListener("click", () => openItem(btn.dataset.open));
+  for (const btn of headerEvidenceChips.querySelectorAll("[data-remove]")) {
+    btn.addEventListener("click", () => {
+      currentItemMeta.evidence = (currentItemMeta.evidence || []).filter((id) => id !== btn.dataset.remove);
+      renderEvidenceChips();
+      saveHeader();
+    });
+  }
+  const remaining = investigations().filter((i) => !evidence.includes(i.id));
+  headerEvidenceAdd.innerHTML = '<option value="">+ add investigation</option>' +
+    remaining.map((i) => `<option value="${escapeAttr(i.id)}">${escapeAttr(i.title || i.id)}</option>`).join("");
+  headerEvidenceAdd.hidden = !headerEditable || !remaining.length;
+}
+
+headerEvidenceAdd.addEventListener("change", () => {
+  if (!headerEvidenceAdd.value) return;
+  currentItemMeta.evidence = [...(currentItemMeta.evidence || []), headerEvidenceAdd.value];
+  renderEvidenceChips();
+  saveHeader();
+});
+
+function renderStatusOptions(kind, selected) {
+  headerStatus.innerHTML = statusesFor(kind)
+    .map((s) => `<option value="${s}"${s === selected ? " selected" : ""}>${s}</option>`)
+    .join("");
+  updateHeaderStatusColor();
+}
+
+function renderResearchFields(meta) {
+  const research = isResearchScope() && meta.type === "task";
+  const kind = research ? itemKind(meta) : null;
+  document.getElementById("header-kind-field").hidden = !research;
+  document.getElementById("header-hypothesis-field").hidden = kind !== "investigation";
+  document.getElementById("header-proof-field").hidden = kind !== "investigation";
+  document.getElementById("header-artifact-type-field").hidden = kind !== "artifact";
+  document.getElementById("header-evidence-field").hidden = kind !== "artifact";
+  document.getElementById("header-citing-field").hidden = kind !== "investigation";
+  if (!research) return;
+  headerKind.value = kind;
+  headerHypothesis.value = meta.hypothesis || "";
+  headerProof.value = meta.proof_criterion || "";
+  headerArtifactType.value = meta.artifact_type || "";
+  if (kind === "artifact") renderEvidenceChips();
+  if (kind === "investigation") {
+    const citing = itemsCache.filter((i) => i.type === "task" && itemKind(i) === "artifact" && (i.evidence || []).includes(meta.id));
+    renderLinkList(headerCitingList, citing, "No artifact cites this yet");
+  }
+}
+
+// switching kind moves the item to the new kind's board, so it starts in
+// that board's first status
+headerKind.addEventListener("change", () => {
+  currentItemMeta.kind = headerKind.value;
+  renderStatusOptions(headerKind.value, statusesFor(headerKind.value)[0]);
+});
 
 // the reverse of a note's own Related task field: every note that points at
 // this task — only a task ever has these (a note can't be another note's
@@ -1371,11 +1465,11 @@ addSubtaskBtn.addEventListener("click", () => {
   // force type: "task" — this button only shows for a task, but scope's
   // own contentFilter (tasks vs knowledge) may be stale/unrelated to what's
   // actually open right now (e.g. reached via Home or a [[reference]])
-  if (currentItemMeta) openCreateDialog({ parent: currentItemMeta.id, type: "task" });
+  if (currentItemMeta) openCreateDialog({ parent: currentItemMeta.id, type: "task", kind: "task" });
 });
 
 async function renderHeaderPanel(meta, canEditHeader) {
-  currentItemMeta = { ...meta, tags: [...(meta.tags || [])], assigned_to: [...(meta.assigned_to || [])] };
+  currentItemMeta = { ...meta, tags: [...(meta.tags || [])], assigned_to: [...(meta.assigned_to || [])], evidence: [...(meta.evidence || [])] };
   headerEditable = canEditHeader;
   const isTask = meta.type === "task";
   document.getElementById("header-status-field").hidden = !isTask;
@@ -1398,17 +1492,14 @@ async function renderHeaderPanel(meta, canEditHeader) {
   headerOwner.innerHTML = meta.owner ? avatarHTML(meta.owner, "avatar-owner") + ` ${displayNameFor(meta.owner)}` : "";
 
   if (isTask) {
-    const statuses = scope.type === "project" && scopeConfig ? scopeConfig.statuses : [];
-    headerStatus.innerHTML = statuses
-      .map((s) => `<option value="${s}"${s === meta.status ? " selected" : ""}>${s}</option>`)
-      .join("");
-    updateHeaderStatusColor();
+    renderStatusOptions(scope.type === "project" ? effectiveKind(meta) : null, meta.status);
     headerDueDate.value = meta.due_date || "";
     headerPriority.innerHTML = priorityOptionsHTML(meta.priority);
     renderChildrenList(meta);
     renderRelatedNotesList(meta);
   }
   renderParentControl(meta);
+  renderResearchFields(meta);
   headerSaveStatus.textContent = "";
 
   const tagsRes = await fetch(tagsUrl());
@@ -1444,6 +1535,19 @@ async function saveHeader() {
     payload.due_date = headerDueDate.value || null;
     payload.priority = headerPriority.value || null;
   }
+  if (currentItemMeta.type === "task" && isResearchScope()) {
+    const kind = headerKind.value;
+    payload.kind = kind;
+    if (kind === "investigation") {
+      payload.hypothesis = headerHypothesis.value;
+      payload.proof_criterion = headerProof.value;
+    }
+    if (kind === "artifact") {
+      payload.artifact_type = headerArtifactType.value;
+      payload.evidence = currentItemMeta.evidence || [];
+      payload.parent = null;
+    }
+  }
   headerSaveStatus.style.color = "var(--on-surface-variant)";
   headerSaveStatus.textContent = "Saving…";
   try {
@@ -1460,11 +1564,21 @@ async function saveHeader() {
       if (meta) {
         renderMetaSummary(meta);
         renderParentControl(meta); // the parent picker excludes items by id — itemsCache may have just changed
+        renderChildrenList(meta);
+        renderResearchFields(meta); // a kind change shows different fields
       }
     } else {
       const err = await res.json();
       headerSaveStatus.style.color = "var(--danger)";
       headerSaveStatus.textContent = err.detail || "Could not save header.";
+      // e.g. a refused kind change — put the fields back to what's stored
+      const stored = itemsCache.find((m) => m.id === currentId);
+      if (stored && isResearchScope() && stored.type === "task") {
+        currentItemMeta.kind = stored.kind;
+        renderResearchFields(stored);
+        renderStatusOptions(itemKind(stored), stored.status);
+        renderParentControl(stored);
+      }
     }
   } finally {
     headerSaveInFlight = false;
@@ -1476,7 +1590,8 @@ async function saveHeader() {
 }
 
 for (const el of headerFields) {
-  if (el !== headerTagsInput && el !== headerAssignedAdd) el.addEventListener("change", saveHeader); // tags/assigned_to commit through their own add/remove handlers
+  // tags/assigned_to/evidence commit through their own add/remove handlers
+  if (el !== headerTagsInput && el !== headerAssignedAdd && el !== headerEvidenceAdd) el.addEventListener("change", saveHeader);
 }
 
 // F05: the compact Owner/Status/Due date summary bar (style.css) fills the
@@ -1619,6 +1734,11 @@ function groupToggleHTML(icon, name, expanded) {
     `<span class="material-symbols-outlined icon-inline" aria-hidden="true">${expanded ? "expand_more" : "chevron_right"}</span>`;
 }
 
+// Projects start collapsed — a research project has four entries under it.
+// The one being viewed opens on its own; what someone opens or closes by
+// hand is remembered for the session, across nav re-renders.
+const expandedProjects = new Set();
+
 function renderProjectsNav(projects) {
   navProjects.innerHTML = "";
   if (!projects.length) {
@@ -1635,7 +1755,9 @@ function renderProjectsNav(projects) {
 
     const toggle = document.createElement("button");
     toggle.className = "nav-item nav-project-toggle";
-    toggle.innerHTML = groupToggleHTML(icon, p.name || p.slug, true);
+    if (scope && scope.type === "project" && scope.slug === p.slug) expandedProjects.add(p.slug);
+    const expanded = expandedProjects.has(p.slug);
+    toggle.innerHTML = groupToggleHTML(icon, p.name || p.slug, expanded);
 
     const settingsBtn = document.createElement("button");
     settingsBtn.className = "nav-gear-btn";
@@ -1653,13 +1775,19 @@ function renderProjectsNav(projects) {
 
     const children = document.createElement("div");
     children.className = "nav-children";
+    children.hidden = !expanded;
 
-    const tasksBtn = document.createElement("button");
-    tasksBtn.className = "nav-item nav-subitem";
-    tasksBtn.textContent = "Tasks";
-    tasksBtn.dataset.type = "project-tasks";
-    tasksBtn.dataset.slug = p.slug;
-    tasksBtn.addEventListener("click", () => selectScope("project", p.slug, "tasks"));
+    // a research project splits its tasks into three boards (see BOARD_KINDS)
+    const boards = p.research ? ["investigations", "tasks", "artifacts"] : ["tasks"];
+    const boardBtns = boards.map((board) => {
+      const btn = document.createElement("button");
+      btn.className = "nav-item nav-subitem";
+      btn.textContent = BOARD_LABELS[board];
+      btn.dataset.type = `project-${board}`;
+      btn.dataset.slug = p.slug;
+      btn.addEventListener("click", () => selectScope("project", p.slug, board));
+      return btn;
+    });
 
     const knowledgeBtn = document.createElement("button");
     knowledgeBtn.className = "nav-item nav-subitem";
@@ -1668,10 +1796,12 @@ function renderProjectsNav(projects) {
     knowledgeBtn.dataset.slug = p.slug;
     knowledgeBtn.addEventListener("click", () => selectScope("project", p.slug, "knowledge"));
 
-    children.append(tasksBtn, knowledgeBtn);
+    children.append(...boardBtns, knowledgeBtn);
 
     toggle.addEventListener("click", () => {
       children.hidden = !children.hidden;
+      if (children.hidden) expandedProjects.delete(p.slug);
+      else expandedProjects.add(p.slug);
       toggle.innerHTML = groupToggleHTML(icon, p.name || p.slug, !children.hidden);
     });
 
@@ -1756,9 +1886,10 @@ function renderArchivedNav(projects, kbs) {
     const icon = e.icon || (e.kind === "kb" ? "menu_book" : "folder");
     btn.innerHTML = `<span class="material-symbols-outlined icon-inline" aria-hidden="true">${icon}</span>` +
       `<span class="nav-item-label">${e.name || e.slug}</span>`;
-    btn.dataset.type = e.kind === "kb" ? "kb-knowledge" : "project-tasks";
+    const firstBoard = e.research ? "investigations" : "tasks";
+    btn.dataset.type = e.kind === "kb" ? "kb-knowledge" : `project-${firstBoard}`;
     btn.dataset.slug = e.slug;
-    btn.addEventListener("click", () => selectScope(e.kind, e.slug, e.kind === "kb" ? "knowledge" : "tasks"));
+    btn.addEventListener("click", () => selectScope(e.kind, e.slug, e.kind === "kb" ? "knowledge" : firstBoard));
 
     const settingsBtn = document.createElement("button");
     settingsBtn.className = "nav-gear-btn";
@@ -1873,10 +2004,21 @@ async function selectScope(type, slug, contentType) {
   currentId = null;
   currentVersion = null;
   currentNoteFolder = "";
+  if (type === "project" && !expandedProjects.has(slug)) {
+    // reached from its gear, Home or a new project — show where we are
+    expandedProjects.add(slug);
+    const gear = navProjects.querySelector(`.nav-gear-btn[data-slug="${CSS.escape(slug)}"]`);
+    const group = gear && gear.closest(".nav-group");
+    if (group) {
+      group.querySelector(".nav-children").hidden = false;
+      const toggle = group.querySelector(".nav-project-toggle");
+      toggle.innerHTML = toggle.innerHTML.replace(">chevron_right<", ">expand_more<");
+    }
+  }
   updateNavActive();
   homeFilter.hidden = true;
   const isNotes = contentType === "knowledge";
-  viewToggle.hidden = contentType !== "tasks";
+  viewToggle.hidden = !(contentType in BOARD_KINDS);
   notesViewToggle.hidden = !isNotes;
 
   scopeConfig = null;
@@ -1899,7 +2041,7 @@ async function selectScope(type, slug, contentType) {
     // called from renderNotesList/renderNotesGrid) as soon as loadItems()
     // below resolves — this plain version is only what's visible in the
     // brief gap before that, and the only version Tasks ever gets.
-    mainTitle.textContent = `${displayName} — ${contentType === "tasks" ? "Tasks" : "Notes"}`;
+    mainTitle.textContent = `${displayName} — ${BOARD_LABELS[contentType] || "Notes"}`;
     newMenuWrap.hidden = !canEdit;
     setView(isNotes ? "notes-list" : "list");
     loadItems();
@@ -1924,19 +2066,54 @@ function scopeArchiveUrl() {
 
 const STATUS_PALETTE = ["#e4e1ff", "#e0e1f9", "#cfe8fb", "#fdedc4", "#ffd9e8", "#d3efdc"];
 let statusDraft = [];
+const statusKindLabel = document.getElementById("status-kind-label");
+const statusKindSelect = document.getElementById("status-kind-select");
+const scopeWorkflowFields = document.getElementById("scope-workflow-fields");
+const researchWorkflowToggle = document.getElementById("research-workflow-toggle");
 
 function renderStatusesSection(data, isAdmin) {
   showArchivedToggle.checked = showArchivedOn();
   statusEditor.hidden = !isAdmin;
+  // a research project has one status list per board — the editor works on one at a time
+  statusKindLabel.hidden = !data.research;
+  if (!data.research) statusKindSelect.value = "task";
   if (!isAdmin) return;
-  statusDraft = data.statuses.map((name) => ({
+  const list = data.research ? data.kinds[statusKindSelect.value] : data;
+  statusDraft = list.statuses.map((name) => ({
     name,
     original: name,
     color: (data.status_colors || {})[name] || "#e4e1ff",
-    archived: (data.archived_statuses || []).includes(name),
+    archived: (list.archived_statuses || []).includes(name),
   }));
   renderStatusEditor();
 }
+
+statusKindSelect.addEventListener("change", () => renderStatusesSection(scopeConfig, true));
+
+function renderWorkflowSection(data, isAdmin) {
+  scopeWorkflowFields.hidden = scope.type !== "project" || data.personal;
+  researchWorkflowToggle.checked = !!data.research;
+  researchWorkflowToggle.disabled = !isAdmin;
+}
+
+researchWorkflowToggle.addEventListener("change", async () => {
+  const research = researchWorkflowToggle.checked;
+  const res = await fetch(`/api/projects/${scope.slug}/workflow`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ research }),
+  });
+  if (res.ok) {
+    scopeConfig = await res.json();
+    statusKindSelect.value = research ? "investigation" : "task";
+    renderStatusesSection(scopeConfig, true);
+    await refreshNavLists(); // the project's boards in the sidebar change
+    showToast(research ? "Research workflow on." : "Research workflow off.");
+  } else {
+    researchWorkflowToggle.checked = !research;
+    showToast((await res.json()).detail || "Could not change the workflow.", "error");
+  }
+});
 
 function renderStatusEditor() {
   statusEditorRows.innerHTML = "";
@@ -2009,7 +2186,10 @@ statusSaveBtn.addEventListener("click", async () => {
   const res = await fetch(`/api/projects/${scope.slug}/statuses`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ statuses: statusDraft.map((e) => ({ name: e.name, original: e.original, color: e.color, archived: e.archived })) }),
+    body: JSON.stringify({
+      kind: statusKindSelect.value,
+      statuses: statusDraft.map((e) => ({ name: e.name, original: e.original, color: e.color, archived: e.archived })),
+    }),
   });
   if (res.ok) {
     scopeConfig = await res.json();
@@ -2052,7 +2232,12 @@ async function renderMembers() {
   }
 
   scopeStatusesFields.hidden = scope.type !== "project";
-  if (scope.type === "project") renderStatusesSection(data, isAdmin);
+  if (scope.type === "project") {
+    renderWorkflowSection(data, isAdmin);
+    renderStatusesSection(data, isAdmin);
+  } else {
+    scopeWorkflowFields.hidden = true;
+  }
 
   // encryption is projects-only (see vault.py) — a note base's settings
   // panel never shows this section at all
@@ -2597,6 +2782,10 @@ async function renderHome() {
     renderRequestsTab();
     return;
   }
+  if (homeBucket === "to_close") {
+    renderToCloseTab();
+    return;
+  }
 
   const addRow = document.createElement("div");
   addRow.id = "home-add-personal-task";
@@ -2641,6 +2830,34 @@ async function renderHome() {
   }
 }
 
+// Investigations this person owns whose tasks are all done: time to write
+// the outcome report and close them (research workflow only).
+function renderToCloseTab() {
+  if (!toCloseData.length) {
+    homeView.innerHTML = '<p class="muted">No investigation waiting to be closed.</p>';
+    return;
+  }
+  const intro = document.createElement("p");
+  intro.className = "muted";
+  intro.textContent = "Every task of these investigations is done — fill in the outcome report and close them.";
+  homeView.appendChild(intro);
+  for (const group of toCloseData) {
+    const section = document.createElement("div");
+    section.className = "home-project-group";
+    section.innerHTML = `<h2>${escapeAttr(group.name || group.project)}</h2>`;
+    for (const inv of group.tasks) {
+      const card = document.createElement("div");
+      card.className = "item-card";
+      card.innerHTML = `<span class="item-title">${escapeAttr(inv.title || inv.id)}</span>` +
+        (inv.hypothesis ? `<span class="research-line"><span class="material-symbols-outlined" aria-hidden="true">science</span> ${escapeAttr(inv.hypothesis)}</span>` : "") +
+        `<span class="research-line"><span class="material-symbols-outlined" aria-hidden="true">checklist</span> ${inv.tasks_done}/${inv.tasks_done} tasks done</span>`;
+      card.addEventListener("click", () => openTaskInProject(group.project, inv.id));
+      section.appendChild(card);
+    }
+    homeView.appendChild(section);
+  }
+}
+
 // --- Now: a private, per-person focus list (see app/state_db.py) ---
 
 const nowKey = (project, taskId) => `${project}/${taskId}`;
@@ -2649,6 +2866,11 @@ const nowKeys = () => new Set(nowData.items.map((i) => nowKey(i.project, i.task.
 async function refreshNow() {
   const res = await fetch("/api/me/now");
   if (res.ok) nowData = await res.json();
+}
+
+async function refreshToClose() {
+  const res = await fetch("/api/me/to-close");
+  if (res.ok) toCloseData = await res.json();
 }
 
 async function refreshRequests() {
@@ -2664,10 +2886,14 @@ function setBadge(el, count) {
 function updateHomeBadges() {
   setBadge(document.getElementById("badge-now"), nowData.items.length);
   setBadge(document.getElementById("badge-requests"), requestsData.attention);
+  const toClose = toCloseData.reduce((n, g) => n + g.tasks.length, 0);
+  setBadge(document.getElementById("badge-to-close"), toClose);
+  // only someone with an investigation to close ever sees this tab
+  document.getElementById("home-to-close-tab").hidden = !toClose && homeBucket !== "to_close";
 }
 
 async function refreshHomeState() {
-  await Promise.all([refreshNow(), refreshRequests()]);
+  await Promise.all([refreshNow(), refreshRequests(), refreshToClose()]);
   updateHomeBadges();
 }
 
@@ -2905,7 +3131,7 @@ async function updateStatusRequestControls(meta, canEditHeader) {
 
 statusRequestBtn.addEventListener("click", () => {
   const current = currentItemMeta.status;
-  statusRequestSelect.innerHTML = (scopeConfig.statuses || [])
+  statusRequestSelect.innerHTML = statusesFor(effectiveKind(currentItemMeta))
     .filter((st) => st !== current)
     .map((st) => `<option value="${st}">${st}</option>`)
     .join("");
@@ -3066,13 +3292,72 @@ function showArchivedKey() {
 function showArchivedOn() {
   try { return localStorage.getItem(showArchivedKey()) === "1"; } catch (e) { return false; }
 }
-function isArchivedStatus(status) {
-  return !!(scopeConfig && (scopeConfig.archived_statuses || []).includes(status));
+// Research workflow (see docs/design/schema.md#research-workflow): a
+// project with `research` on splits its tasks into three kinds, each with
+// its own board and status list. Anywhere else every task is a plain task.
+function isResearchScope() {
+  return !!(scope && scope.type === "project" && scopeConfig && scopeConfig.research);
 }
-function visibleStatuses() {
+function itemKind(item) {
+  return ["investigation", "task", "artifact"].includes(item.kind) ? item.kind : "task";
+}
+function effectiveKind(item) {
+  return isResearchScope() ? itemKind(item) : "task";
+}
+// the kind the current board shows
+function boardKind() {
+  return isResearchScope() ? BOARD_KINDS[contentFilter] || "task" : "task";
+}
+function boardTasks() {
+  return itemsCache.filter((i) => i.type === "task" && effectiveKind(i) === boardKind());
+}
+function statusesFor(kind) {
+  if (!scopeConfig) return [];
+  if (isResearchScope() && scopeConfig.kinds) return scopeConfig.kinds[kind].statuses;
+  return scopeConfig.statuses || [];
+}
+function isArchivedStatus(status, kind = boardKind()) {
+  if (!scopeConfig) return false;
+  const archived = isResearchScope() && scopeConfig.kinds ? scopeConfig.kinds[kind].archived_statuses : scopeConfig.archived_statuses;
+  return (archived || []).includes(status);
+}
+function visibleStatuses(kind = boardKind()) {
   if (!(scope && scope.type === "project" && scopeConfig)) return [];
-  const all = scopeConfig.statuses || [];
-  return showArchivedOn() ? all : all.filter((s) => !isArchivedStatus(s));
+  const all = statusesFor(kind);
+  return showArchivedOn() ? all : all.filter((s) => !isArchivedStatus(s, kind));
+}
+const investigations = () => itemsCache.filter((i) => i.type === "task" && itemKind(i) === "investigation");
+const itemTitle = (id) => {
+  const item = itemsCache.find((i) => i.id === id);
+  return item ? item.title || item.id : id;
+};
+
+// One extra line on a card, for what the kind is about: an investigation's
+// hypothesis and how many of its tasks are done; a task's investigation (or
+// a warning when it has none); an artifact's type and evidence count.
+function researchLineHTML(item) {
+  if (!isResearchScope() || item.type !== "task") return "";
+  const kind = itemKind(item);
+  const line = (icon, text) => `<span class="research-line"><span class="material-symbols-outlined" aria-hidden="true">${icon}</span> ${escapeAttr(text)}</span>`;
+  if (kind === "investigation") {
+    const tasks = itemsCache.filter((i) => i.type === "task" && itemKind(i) === "task" && i.parent === item.id);
+    const doneStatus = statusesFor("task").slice(-1)[0];
+    const done = tasks.filter((t) => t.status === doneStatus).length;
+    return (item.hypothesis ? line("science", item.hypothesis) : "") +
+      line("checklist", tasks.length ? `${done}/${tasks.length} tasks done` : "no tasks yet");
+  }
+  if (kind === "task") {
+    const parent = itemsCache.find((i) => i.id === item.parent);
+    return parent && itemKind(parent) === "investigation" ? line("subdirectory_arrow_right", parent.title || parent.id) : "";
+  }
+  const evidence = (item.evidence || []).length;
+  return line("inventory_2", `${ARTIFACT_LABELS[item.artifact_type] || "No type"} · ${evidence} investigation${evidence === 1 ? "" : "s"}`);
+}
+
+function isOrphanTask(item) {
+  if (!isResearchScope() || item.type !== "task" || itemKind(item) !== "task") return false;
+  const parent = itemsCache.find((i) => i.id === item.parent);
+  return !parent || itemKind(parent) !== "investigation";
 }
 
 function statusColorFor(status) {
@@ -3118,6 +3403,7 @@ function priorityBadgeHTML(task) {
 
 function badgesHTML(item) {
   const badges = [];
+  if (isOrphanTask(item)) badges.push('<span class="badge badge-orphan" title="Every task must belong to an investigation">no investigation</span>');
   if (item.priority) badges.push(priorityBadgeHTML(item));
   if (item.status) {
     const bg = statusColorFor(item.status);
@@ -3138,7 +3424,7 @@ function makeItemCard(item, canEdit) {
   card.className = "item-card";
   const dueBit = item.due_date ? `<span class="item-meta">due ${item.due_date}</span>` : "";
   card.innerHTML = `<span class="item-title">${item.title || item.id}</span>${dueBit}` +
-    badgesRowHTML(item) + peopleRowHTML(item);
+    researchLineHTML(item) + badgesRowHTML(item) + peopleRowHTML(item);
   card.addEventListener("click", () => openItem(item.id));
   if (item.type === "task" && scope && scope.type === "project") card.appendChild(makeNowButton(scope.slug, item.id));
   // only a task's owner can move it between statuses (the server refuses
@@ -3159,7 +3445,8 @@ async function renderListView() {
   const canEdit = currentRoleForScope() !== "guest";
 
   const statuses = visibleStatuses();
-  const tasks = itemsCache.filter((i) => i.type === "task");
+  const tasks = boardTasks();
+  const addLabel = isResearchScope() ? `+ Add ${KIND_LABELS[boardKind()]}` : "+ Add task";
   for (const status of statuses) {
     const section = document.createElement("div");
     section.className = "status-section";
@@ -3181,7 +3468,7 @@ async function renderListView() {
     if (canEdit) {
       const addRow = document.createElement("div");
       addRow.className = "status-add-row";
-      addRow.textContent = "+ Add task";
+      addRow.textContent = addLabel;
       addRow.addEventListener("click", () => openCreateDialog({ status }));
       section.appendChild(addRow);
 
@@ -4201,7 +4488,7 @@ async function renderKanban() {
   const canEdit = currentRoleForScope() !== "guest";
   const canManageColors = currentRoleForScope() === "admin";
   const statuses = visibleStatuses();
-  const tasks = itemsCache.filter((i) => i.type === "task");
+  const tasks = boardTasks();
   for (const status of statuses) {
     const column = document.createElement("div");
     column.className = "kanban-column";
@@ -4245,7 +4532,7 @@ async function renderKanban() {
       card.draggable = canMove;
       card.dataset.id = task.id;
       const dueBit = task.due_date ? `<span class="card-meta">due ${task.due_date}</span>` : "";
-      card.innerHTML = `${task.title || task.id}${dueBit}` + badgesRowHTML(task) + peopleRowHTML(task);
+      card.innerHTML = `${task.title || task.id}${dueBit}` + researchLineHTML(task) + badgesRowHTML(task) + peopleRowHTML(task);
       card.addEventListener("click", () => openItem(task.id));
       if (task.type === "task" && scope && scope.type === "project") card.appendChild(makeNowButton(scope.slug, task.id));
       if (canMove) {
@@ -4349,6 +4636,16 @@ let pendingCreateType = "task";
 let pendingCreateStatus = null;
 let pendingCreateParent = null;
 let pendingCreateFolder = null;
+let pendingCreateKind = null; // research workflow only — see openCreateDialog
+const newParent = document.getElementById("new-parent");
+const newHypothesis = document.getElementById("new-hypothesis");
+const newProof = document.getElementById("new-proof");
+const newArtifactType = document.getElementById("new-artifact-type");
+
+// where this dialog's templates live — an investigation/artifact has its own folder (config.template_dir_for)
+function templateTypeKey() {
+  return pendingCreateType === "task" && ["investigation", "artifact"].includes(pendingCreateKind) ? pendingCreateKind : pendingCreateType;
+}
 
 // --- template picker + its create/edit dialog (a template is global, not
 // scoped to a project/kb — see docs/design/schema.md#templates) ---
@@ -4356,10 +4653,10 @@ let pendingCreateFolder = null;
 async function refreshTemplateOptions(selectName) {
   const res = await fetch("/api/templates");
   const data = await res.json();
-  const options = data[pendingCreateType] || [];
+  const options = data[templateTypeKey()] || [];
   newTemplate.innerHTML = '<option value="">— none —</option>' +
     options.map((name) => `<option value="${name}">${name}</option>`).join("");
-  if (selectName) newTemplate.value = selectName;
+  if (selectName && options.includes(selectName)) newTemplate.value = selectName;
   templateEditBtn.disabled = !newTemplate.value;
 }
 
@@ -4367,7 +4664,7 @@ async function openCreateDialog(opts) {
   if (!scope) return;
   opts = opts || {};
   document.getElementById("new-form-status").textContent = "";
-  pendingCreateType = opts.type || (scope.type === "kb" ? "knowledge" : (contentFilter === "tasks" ? "task" : "knowledge"));
+  pendingCreateType = opts.type || (scope.type === "kb" ? "knowledge" : (contentFilter in BOARD_KINDS ? "task" : "knowledge"));
   pendingCreateStatus = opts.status || null;
   pendingCreateParent = opts.parent || null;
   pendingCreateFolder = opts.folder !== undefined ? opts.folder : (pendingCreateType === "knowledge" ? currentNoteFolder : null);
@@ -4377,7 +4674,26 @@ async function openCreateDialog(opts) {
   newTemplate.closest("label").hidden = !!(pendingCreateType === "knowledge" && submoduleFolderFor(pendingCreateFolder || ""));
   newPriority.innerHTML = priorityOptionsHTML("");
   newPriorityLabel.hidden = pendingCreateType !== "task";
-  await refreshTemplateOptions();
+
+  pendingCreateKind = pendingCreateType === "task" && scope.type === "project" && scopeConfig && scopeConfig.research
+    ? opts.kind || boardKind()
+    : null;
+  // a task always belongs to an investigation — picked here, not afterwards
+  const needsParent = pendingCreateKind === "task";
+  document.getElementById("new-parent-label").hidden = !needsParent;
+  newParent.required = needsParent;
+  if (needsParent) {
+    newParent.innerHTML = '<option value="">— pick an investigation —</option>' +
+      investigations().map((i) => `<option value="${escapeAttr(i.id)}">${escapeAttr(i.title || i.id)}</option>`).join("");
+    newParent.value = pendingCreateParent || "";
+  }
+  document.getElementById("new-hypothesis-label").hidden = pendingCreateKind !== "investigation";
+  document.getElementById("new-proof-label").hidden = pendingCreateKind !== "investigation";
+  document.getElementById("new-artifact-type-label").hidden = pendingCreateKind !== "artifact";
+  newHypothesis.value = "";
+  newProof.value = "";
+  newArtifactType.value = "paper";
+  await refreshTemplateOptions(pendingCreateKind ? { investigation: "investigation.md", artifact: `${newArtifactType.value}.md`, task: "engineering.md" }[pendingCreateKind] : null);
 
   dialog.showModal();
   newTitle.focus();
@@ -4394,9 +4710,18 @@ const templateEditorStatus = document.getElementById("template-editor-status");
 const templateEditBtn = document.getElementById("template-edit-btn");
 
 newTemplate.addEventListener("change", () => { templateEditBtn.disabled = !newTemplate.value; });
+// each artifact type has a template of the same name — follow the type unless one was picked by hand
+newArtifactType.addEventListener("change", () => {
+  const options = [...newTemplate.options].map((o) => o.value);
+  if (!newTemplate.value || ["paper.md", "patent.md", "release.md"].includes(newTemplate.value)) {
+    const match = `${newArtifactType.value}.md`;
+    if (options.includes(match)) newTemplate.value = match;
+    templateEditBtn.disabled = !newTemplate.value;
+  }
+});
 
 document.getElementById("template-new-btn").addEventListener("click", () => {
-  templateEditorTitle.textContent = `New ${pendingCreateType} template`;
+  templateEditorTitle.textContent = `New ${templateTypeKey()} template`;
   templateEditorName.value = "";
   templateEditorName.disabled = false;
   templateEditor.setValue("");
@@ -4420,7 +4745,7 @@ templateEditBtn.addEventListener("click", async () => {
   templateEditorStatus.textContent = "Loading…";
   templateEditorDialog.showModal();
   templateEditor.refresh();
-  const res = await fetch(`/api/templates/${pendingCreateType}/${encodeURIComponent(name)}`);
+  const res = await fetch(`/api/templates/${templateTypeKey()}/${encodeURIComponent(name)}`);
   if (res.ok) {
     templateEditor.setValue((await res.json()).body);
     templateEditorStatus.textContent = "";
@@ -4439,7 +4764,7 @@ document.getElementById("template-editor-form").addEventListener("submit", async
     templateEditorStatus.textContent = "Name can't be empty.";
     return;
   }
-  const res = await fetch(`/api/templates/${pendingCreateType}/${encodeURIComponent(name)}`, {
+  const res = await fetch(`/api/templates/${templateTypeKey()}/${encodeURIComponent(name)}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ body: templateEditor.getValue() }),
@@ -4488,6 +4813,18 @@ document.getElementById("new-form").addEventListener("submit", async (e) => {
   if (pendingCreateStatus) body.status = pendingCreateStatus;
   if (pendingCreateParent) body.parent = pendingCreateParent;
   if (pendingCreateFolder) body.folder = pendingCreateFolder;
+  if (pendingCreateKind) {
+    body.kind = pendingCreateKind;
+    if (pendingCreateKind === "task") body.parent = newParent.value || null;
+    if (pendingCreateKind === "investigation") {
+      body.hypothesis = newHypothesis.value;
+      body.proof_criterion = newProof.value;
+    }
+    if (pendingCreateKind === "artifact") {
+      body.artifact_type = newArtifactType.value;
+      delete body.parent;
+    }
+  }
   if (pendingCreateType === "knowledge" && submoduleFolderFor(pendingCreateFolder || "")) {
     // a note in a git repo folder: a plain .md file (no header), committed there
     const slug = body.title.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "note";

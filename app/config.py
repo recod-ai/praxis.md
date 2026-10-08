@@ -43,7 +43,24 @@ DEFAULT_STATUSES = ["proposal", "backlog", "ready", "in_progress", "review", "do
 DEFAULT_PERSONAL_STATUSES = ["todo", "done"]
 STATUS_NAME_RE = re.compile(r"^\w[\w .\-]{0,29}$")
 MAX_STATUSES = 20
-VALID_TEMPLATE_TYPES = ("task", "knowledge")
+# Template folders: one per item type, plus one per research-workflow kind
+# (an investigation/artifact is a task on disk, but starts from its own
+# templates — see template_dir_for).
+VALID_TEMPLATE_TYPES = ("task", "knowledge", "investigation", "artifact")
+
+# Hypothesis-driven workflow (`workflow: research` in project.yml, opt-in per
+# project — see docs/design/schema.md#research-workflow). Every kind is a
+# `type: task` on disk, told apart by `kind:`; a task without one is a plain
+# task. Each kind has its own status list.
+RESEARCH_WORKFLOW = "research"
+NO_WORKFLOW = "none"  # written instead of dropping the key — see needs_research_migration
+TASK_KINDS = ("investigation", "task", "artifact")
+ARTIFACT_TYPES = ("paper", "patent", "release")
+DEFAULT_KIND_STATUSES = {
+    "investigation": ["proposal", "in_progress", "outcome", "done"],
+    "task": ["backlog", "in_progress", "done"],
+    "artifact": ["drafting", "polishing", "internal_review", "submitted"],
+}
 
 # Task priority, most urgent first — that order is the sort order (static/app.js's
 # PRIORITY_RANK mirrors it). A task with none set sorts after every one of these.
@@ -106,26 +123,98 @@ def read_project_config(slug: str) -> dict:
     return {}
 
 
-def get_statuses(slug: str) -> list[str]:
+def is_research_project(slug: str) -> bool:
+    return read_project_config(slug).get("workflow") == RESEARCH_WORKFLOW
+
+
+def item_kind(meta: dict) -> str:
+    """A task's research-workflow kind — a task without `kind:` (every task
+    that predates the workflow) is a plain task."""
+    kind = meta.get("kind")
+    return kind if kind in TASK_KINDS else "task"
+
+
+def kind_in_project(slug: str, meta: dict) -> str:
+    """The kind that decides a task's statuses: only a research project
+    tells kinds apart — anywhere else every task uses the one `statuses:`
+    list, whatever `kind:` it may still carry from a time the workflow was on."""
+    return item_kind(meta) if is_research_project(slug) else "task"
+
+
+def get_statuses(slug: str, kind: str = "task") -> list[str]:
     cfg = read_project_config(slug)
+    research = cfg.get("workflow") == RESEARCH_WORKFLOW
+    if kind != "task" and research:
+        own = (cfg.get("kind_statuses") or {}).get(kind)
+        return list(own or DEFAULT_KIND_STATUSES[kind])
     if cfg.get("statuses"):
         return list(cfg["statuses"])
-    return list(DEFAULT_PERSONAL_STATUSES if cfg.get("personal") else DEFAULT_STATUSES)
+    if cfg.get("personal"):
+        return list(DEFAULT_PERSONAL_STATUSES)
+    return list(DEFAULT_KIND_STATUSES["task"] if research else DEFAULT_STATUSES)
 
 
-def get_archived_statuses(slug: str) -> list[str]:
+def all_statuses(slug: str) -> list[str]:
+    """Every status name any kind of this project uses, without repeats —
+    colors are keyed by name, so `in_progress` looks the same on every board."""
+    names = list(get_statuses(slug))
+    if is_research_project(slug):
+        for kind in TASK_KINDS:
+            names += [s for s in get_statuses(slug, kind) if s not in names]
+    return names
+
+
+def get_archived_statuses(slug: str, kind: str = "task") -> list[str]:
     """Statuses hidden from the board/list/Home unless "Show archived" is on
     (a per-viewer toggle — see static/app.js). Kept in `statuses` order."""
     archived = set(read_project_config(slug).get("archived_statuses") or [])
-    return [s for s in get_statuses(slug) if s in archived]
+    return [s for s in get_statuses(slug, kind) if s in archived]
 
 
-def normalize_statuses(slug: str, entries: list[dict]) -> tuple[list[str], dict[str, str], list[str]]:
+def set_research_workflow(slug: str, enabled: bool, task_statuses_in_use: set[str] = frozenset()) -> None:
+    """Turning the workflow on changes the *default* task statuses (see
+    get_statuses) — a project still on the implicit defaults whose tasks use
+    a status the new defaults lack gets the old list written out first, so
+    no existing task loses its column."""
+    cfg = read_project_config(slug)
+    if enabled:
+        if not cfg.get("statuses") and not task_statuses_in_use <= set(DEFAULT_KIND_STATUSES["task"]):
+            cfg["statuses"] = list(DEFAULT_PERSONAL_STATUSES if cfg.get("personal") else DEFAULT_STATUSES)
+        cfg["workflow"] = RESEARCH_WORKFLOW
+    else:
+        cfg["workflow"] = NO_WORKFLOW
+    _write_project_config(slug, cfg)
+
+
+def needs_research_migration(slug: str) -> bool:
+    """A project from before the research workflow existed: no `workflow:`
+    key at all. Every project created since gets one (create_project), and
+    turning the workflow off writes `none` rather than dropping it, so this
+    only ever matches a project once."""
+    cfg = read_project_config(slug)
+    return "workflow" not in cfg and not cfg.get("personal")
+
+
+def adopt_research_workflow(slug: str) -> None:
+    """The project.yml half of migrating a pre-workflow project (main.py's
+    _migrate_project_to_research_locked does the tasks): its existing tasks
+    become investigations, so the status list they already use becomes the
+    Investigations board's — nothing loses its column — and Tasks starts
+    from the default list."""
+    cfg = read_project_config(slug)
+    current = get_statuses(slug)
+    cfg["workflow"] = RESEARCH_WORKFLOW
+    cfg["kind_statuses"] = {**(cfg.get("kind_statuses") or {}), "investigation": current}
+    cfg["statuses"] = list(DEFAULT_KIND_STATUSES["task"])
+    _write_project_config(slug, cfg)
+
+
+def normalize_statuses(slug: str, entries: list[dict], kind: str = "task") -> tuple[list[str], dict[str, str], list[str]]:
     """Validates a proposed status list — each entry {name, color?,
     archived?}, list order being board order — and returns (names, colors,
     archived). Raises ValueError on anything invalid (callers make it a 400)."""
     if not entries:
-        raise ValueError("A project needs at least one status.")
+        raise ValueError("A status list needs at least one status.")
     if len(entries) > MAX_STATUSES:
         raise ValueError(f"At most {MAX_STATUSES} statuses.")
     names: list[str] = []
@@ -150,13 +239,21 @@ def normalize_statuses(slug: str, entries: list[dict]) -> tuple[list[str], dict[
     return names, colors, archived
 
 
-def set_statuses(slug: str, entries: list[dict]) -> None:
-    names, colors, archived = normalize_statuses(slug, entries)
+def set_statuses(slug: str, entries: list[dict], kind: str = "task") -> None:
+    """Saves one kind's list. Colors and the archived flag are keyed by
+    status name and shared by every kind's list, so another kind's entries
+    are kept as they were."""
+    names, colors, archived = normalize_statuses(slug, entries, kind)
+    old_names = set(get_statuses(slug, kind))
     cfg = read_project_config(slug)
-    cfg["statuses"] = names
-    cfg["status_colors"] = colors
-    if archived:
-        cfg["archived_statuses"] = archived
+    if kind == "task" or not is_research_project(slug):
+        cfg["statuses"] = names
+    else:
+        cfg["kind_statuses"] = {**(cfg.get("kind_statuses") or {}), kind: names}
+    cfg["status_colors"] = {**(cfg.get("status_colors") or {}), **colors}
+    kept = [s for s in (cfg.get("archived_statuses") or []) if s not in old_names and s not in names]
+    if kept or archived:
+        cfg["archived_statuses"] = kept + archived
     else:
         cfg.pop("archived_statuses", None)
     _write_project_config(slug, cfg)
@@ -173,13 +270,14 @@ def status_color(slug: str, status: str) -> str:
     overrides = get_status_colors(slug)
     if status in overrides:
         return overrides[status]
-    statuses = get_statuses(slug)
+    kind = next((k for k in TASK_KINDS if status in get_statuses(slug, k)), "task")
+    statuses = get_statuses(slug, kind)
     index = statuses.index(status) if status in statuses else 0
     return DEFAULT_STATUS_COLOR_PALETTE[index % len(DEFAULT_STATUS_COLOR_PALETTE)]
 
 
 def set_status_color(slug: str, status: str, color: str) -> dict[str, str]:
-    if status not in get_statuses(slug):
+    if status not in all_statuses(slug):
         raise ValueError(f"Unknown status: {status!r}")
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
         raise ValueError(f"Invalid color: {color!r} (expected #rrggbb)")
@@ -453,6 +551,7 @@ def create_project(name: str, owner: str, icon: str | None = None) -> str:
         "name": name,
         "icon": icon or DEFAULT_PROJECT_ICON,
         "members": {owner: "admin"},
+        "workflow": NO_WORKFLOW,  # opt-in from Settings; also marks it as never needing the migration
     })
     return slug
 
@@ -706,6 +805,12 @@ def _sanitize_template_name(raw: str) -> str:
     name = re.sub(r"[^\w.-]", "-", raw.strip())
     name = name.removesuffix(".md") or "untitled"
     return f"{name}.md"
+
+
+def template_dir_for(item_type: str, kind: str | None) -> str:
+    """Where a new item's templates live: an investigation or artifact has
+    its own folder; a plain task and a note use their type's."""
+    return kind if item_type == "task" and kind in ("investigation", "artifact") else item_type
 
 
 def list_template_names(item_type: str) -> list[str]:

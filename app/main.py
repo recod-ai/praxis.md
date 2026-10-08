@@ -51,7 +51,10 @@ async def lifespan(app: FastAPI):
     index.rebuild_all()  # the index is a cache — always rebuilt fresh from the files at startup
     sweep_task = asyncio.create_task(_idle_sweep_loop())
     _migrate_personal_project_statuses()
+    migrated = _migrate_projects_to_research()
     asyncio.get_running_loop().run_in_executor(None, _backfill_archeion_mirrors)
+    for slug in migrated:
+        asyncio.get_running_loop().run_in_executor(None, _mirror_project_to_archeion, slug, "praxis", "Adopt the research workflow")
     yield
     sweep_task.cancel()
     with git_store.LOCK:
@@ -134,6 +137,11 @@ class StatusEntry(BaseModel):
 
 class StatusesRequest(BaseModel):
     statuses: list[StatusEntry]
+    kind: Literal["investigation", "task", "artifact"] = "task"  # which list — see config.get_statuses
+
+
+class WorkflowRequest(BaseModel):
+    research: bool
 
 
 class ProjectConfigRequest(BaseModel):
@@ -165,6 +173,12 @@ class CreateRequest(BaseModel):
     status: str | None = None
     parent: str | None = None
     folder: str | None = None  # notes only — which subfolder of knowledge/ to create it in
+    # research workflow only (see _apply_research_fields)
+    kind: Literal["investigation", "task", "artifact"] | None = None
+    hypothesis: str | None = None
+    proof_criterion: str | None = None
+    artifact_type: str | None = None
+    evidence: list[str] | None = None
 
 
 class SaveRequest(BaseModel):
@@ -187,6 +201,14 @@ class HeaderUpdateRequest(BaseModel):
     due_date: str | None = None
     priority: str | None = None  # tasks only; None clears it (full replace, like every other field)
     assigned_to: list[str] = []
+    # Research workflow fields — unlike the ones above, None means "leave as
+    # is", so callers that rebuild a header from an item (dragging a card,
+    # accepting a status request) don't have to know about them.
+    kind: Literal["investigation", "task", "artifact"] | None = None
+    hypothesis: str | None = None
+    proof_criterion: str | None = None
+    artifact_type: str | None = None
+    evidence: list[str] | None = None
 
 
 def _check_priority(value: str | None) -> str | None:
@@ -1087,6 +1109,58 @@ def _check_parent_is_task(scope_dir: Path, parent_id: str) -> None:
         raise HTTPException(400, "Main task must be a task, not a knowledge item.")
 
 
+def _project_slug_of(scope_dir: Path) -> str | None:
+    return scope_dir.name if _is_project_scope(scope_dir) else None
+
+
+def _research_slug(scope_dir: Path) -> str | None:
+    """The project's slug when it runs the research workflow, else None."""
+    slug = _project_slug_of(scope_dir)
+    return slug if slug and config.is_research_project(slug) else None
+
+
+def _check_task_parent(scope_dir: Path, kind: str, parent_id: str | None) -> None:
+    """The protocol's one hard rule: no orphan tasks — a `kind: task` in a
+    research project must hang off an investigation."""
+    if kind != "task":
+        return
+    if not parent_id:
+        raise HTTPException(400, "A task must belong to an investigation — pick one.")
+    item = index.get_item(config.resolve_content_dir(scope_dir), parent_id)
+    if item is None or item.get("type") != "task" or config.item_kind(item) != "investigation":
+        raise HTTPException(400, "A task's parent must be an investigation.")
+
+
+def _apply_research_fields(scope_dir: Path, meta: dict, req) -> None:
+    """Copies the research-workflow fields the request carries onto a task's
+    metadata — None leaves a field as it is. Text fields are dropped from the
+    file when emptied, the way priority is."""
+    if req.kind is not None:
+        meta["kind"] = req.kind
+    for field in ("hypothesis", "proof_criterion"):
+        value = getattr(req, field)
+        if value is not None:
+            if value.strip():
+                meta[field] = value.strip()
+            else:
+                meta.pop(field, None)
+    if req.artifact_type is not None:
+        value = req.artifact_type.strip().lower()
+        if value and value not in config.ARTIFACT_TYPES:
+            raise HTTPException(400, f"Invalid artifact type: {value!r} (one of {', '.join(config.ARTIFACT_TYPES)}).")
+        if value:
+            meta["artifact_type"] = value
+        else:
+            meta.pop("artifact_type", None)
+    if req.evidence is not None:
+        evidence = list(dict.fromkeys(e for e in req.evidence if e))
+        for item_id in evidence:
+            item = index.get_item(config.resolve_content_dir(scope_dir), item_id)
+            if item is None or item.get("type") != "task" or config.item_kind(item) != "investigation":
+                raise HTTPException(400, f"Evidence must be an investigation: {item_id!r}.")
+        meta["evidence"] = evidence
+
+
 def _apply_title(body: str, title: str) -> str:
     """Makes `title` the item's H1 (storage.title_from_body reads the body's
     first non-empty line as the title) — replacing a template's own
@@ -1104,14 +1178,19 @@ def _create_item(scope_dir: Path, req: CreateRequest, project_slug: str | None, 
     with git_store.LOCK:
         if req.parent:
             _check_parent_is_task(scope_dir, req.parent)
+        research = req.type == "task" and project_slug is not None and config.is_research_project(project_slug)
+        kind = (req.kind or "task") if research else None
+        if research:
+            _check_task_parent(scope_dir, kind, req.parent)
 
         item_id = index.next_id(content_dir, req.type)
         today = datetime.date.today().isoformat()
 
         if req.template:
-            tpl_path = config.TEMPLATES_DIR / req.type / req.template
+            tpl_dir = config.template_dir_for(req.type, kind)
+            tpl_path = config.TEMPLATES_DIR / tpl_dir / req.template
             if not tpl_path.exists():
-                raise HTTPException(404, f"Template not found: {req.type}/{req.template}")
+                raise HTTPException(404, f"Template not found: {tpl_dir}/{req.template}")
             body = tpl_path.read_text(encoding="utf-8")
         else:
             body = config.DEFAULT_ITEM_BODY
@@ -1143,8 +1222,10 @@ def _create_item(scope_dir: Path, req: CreateRequest, project_slug: str | None, 
             "created": today,
             "updated": today,
         }
+        if research:
+            _apply_research_fields(scope_dir, meta, req.model_copy(update={"kind": kind}))
         if req.type == "task":
-            statuses = config.get_statuses(project_slug) if project_slug else config.DEFAULT_STATUSES
+            statuses = config.get_statuses(project_slug, kind or "task") if project_slug else config.DEFAULT_STATUSES
             meta["status"] = req.status or statuses[0]
             meta["due_date"] = req.due_date
             priority = _check_priority(req.priority)
@@ -1261,6 +1342,20 @@ def _save_header(scope_dir: Path, item_id: str, req: HeaderUpdateRequest, acting
 
         if req.parent:
             _check_parent_is_task(scope_dir, req.parent)
+        if post.metadata.get("type") == "task" and _research_slug(scope_dir):
+            old_kind = config.item_kind(post.metadata)
+            new_kind = req.kind or old_kind
+            # checked only when kind or parent actually change, so a task
+            # from before the workflow was turned on can still move along
+            # its board until someone gives it an investigation
+            if new_kind != old_kind or req.parent != post.metadata.get("parent"):
+                _check_task_parent(scope_dir, new_kind, req.parent)
+            if old_kind == "investigation" and new_kind != "investigation":
+                tasks = [i for i in index.list_items(content_dir)
+                         if i.get("parent") == item_id and i.get("type") == "task" and config.item_kind(i) == "task"]
+                if tasks:
+                    raise HTTPException(409, f"{len(tasks)} task(s) belong to this investigation — move them first.")
+            _apply_research_fields(scope_dir, post.metadata, req)
 
         post.metadata["tags"] = req.tags
         post.metadata["parent"] = req.parent
@@ -1622,14 +1717,46 @@ def my_tasks(user: str = Depends(get_current_user)):
             items = _list_items(config.project_dir(slug))
         except vault.ProjectLocked:
             continue
-        archived = set(config.get_archived_statuses(slug))
         assigned = [
             item for item in items
             if item.get("type") == "task" and user in (item.get("assigned_to") or [])
-            and item.get("status") not in archived
+            and not _task_archived(slug, item)
         ]
         if assigned:
             result.append({"project": slug, "name": config.get_project_name(slug), "tasks": assigned})
+    return result
+
+
+@app.get("/api/me/to-close")
+def my_investigations_to_close(user: str = Depends(get_current_user)):
+    """Investigations this person owns, in research projects, whose tasks
+    are all done (each in its board's last status) while the investigation
+    itself isn't — time to write the outcome report. Grouped like
+    /api/me/tasks."""
+    result = []
+    for slug in config.list_projects():
+        if config.is_project_archived(slug) or not config.is_research_project(slug):
+            continue
+        members = config.get_members(slug)
+        if members and user not in members:
+            continue
+        try:
+            items = _list_items(config.project_dir(slug))
+        except vault.ProjectLocked:
+            continue
+        task_done = config.get_statuses(slug, "task")[-1]
+        investigation_done = config.get_statuses(slug, "investigation")[-1]
+        ready = []
+        for inv in items:
+            if inv.get("type") != "task" or config.item_kind(inv) != "investigation":
+                continue
+            if inv.get("owner") != user or inv.get("status") == investigation_done:
+                continue
+            tasks = [i for i in items if i.get("parent") == inv["id"] and i.get("type") == "task" and config.item_kind(i) == "task"]
+            if tasks and all(t.get("status") == task_done for t in tasks):
+                ready.append({**inv, "tasks_done": len(tasks)})
+        if ready:
+            result.append({"project": slug, "name": config.get_project_name(slug), "tasks": ready})
     return result
 
 
@@ -1690,7 +1817,15 @@ def _task_or_none(slug: str, task_id: str) -> dict | None:
 
 
 def _status_color_or_none(slug: str, status: str | None) -> str | None:
-    return config.status_color(slug, status) if status in config.get_statuses(slug) else None
+    return config.status_color(slug, status) if status in config.all_statuses(slug) else None
+
+
+def _task_statuses(slug: str, task: dict) -> list[str]:
+    return config.get_statuses(slug, config.kind_in_project(slug, task))
+
+
+def _task_archived(slug: str, task: dict) -> bool:
+    return task.get("status") in config.get_archived_statuses(slug, config.kind_in_project(slug, task))
 
 
 def _now_view(row: dict, user: str) -> dict | None:
@@ -1709,7 +1844,7 @@ def _now_view(row: dict, user: str) -> dict | None:
         "project_name": config.get_project_name(slug),
         "task": task,
         "status_color": _status_color_or_none(slug, task.get("status")),
-        "archived": task.get("status") in config.get_archived_statuses(slug),
+        "archived": _task_archived(slug, task),
         "started_at": row["started_at"],
     }
 
@@ -1758,7 +1893,7 @@ def _request_view(row: dict, user: str) -> tuple[dict | None, bool]:
     if vault.has_vault(slug):
         return None, False
     task = _task_or_none(slug, row["task_id"])
-    if task is None or row["to_status"] not in config.get_statuses(slug):
+    if task is None or row["to_status"] not in _task_statuses(slug, task):
         return None, True
     if row["state"] == "pending":
         if task.get("status") == row["to_status"]:
@@ -1826,7 +1961,7 @@ def request_status_change(slug: str, item_id: str, req: StatusChangeRequest, use
         raise HTTPException(400, "You own this task — change its status directly.")
     if user not in (task.get("assigned_to") or []):
         raise HTTPException(403, "Only people assigned to this task can ask for a status change.")
-    if req.to_status not in config.get_statuses(slug):
+    if req.to_status not in _task_statuses(slug, task):
         raise HTTPException(400, f"Unknown status: {req.to_status!r}")
     if req.to_status == task.get("status"):
         raise HTTPException(400, "The task is already in that status.")
@@ -1853,7 +1988,7 @@ def request_accept(request_id: int, user: str = Depends(get_current_user)):
     row, task = _own_request_or_404(request_id, user, as_owner=True)
     if row["state"] != "pending":
         raise HTTPException(409, "This request was already answered.")
-    if row["to_status"] not in config.get_statuses(row["project"]):
+    if row["to_status"] not in _task_statuses(row["project"], task):
         state_db.request_delete(request_id)
         raise HTTPException(409, "That status no longer exists.")
     slug = row["project"]
@@ -1919,6 +2054,7 @@ def list_projects(user: str = Depends(get_current_user)):
             "icon": config.get_project_icon(slug),
             "members": members,
             "archived": config.is_project_archived(slug),
+            "research": config.is_research_project(slug),
         })
     return result
 
@@ -1957,16 +2093,24 @@ def list_knowledge_bases(user: str = Depends(get_current_user)):
 
 @app.get("/api/projects/{slug}/config")
 def project_config(slug: str, user: str = Depends(require_project_access)):
-    statuses = config.get_statuses(slug)
+    research = config.is_research_project(slug)
     return {
         "name": config.get_project_name(slug),
         "icon": config.get_project_icon(slug),
-        "statuses": statuses,
+        # the plain task list, as before; a research project also gets one
+        # list per kind under `kinds`
+        "statuses": config.get_statuses(slug),
         # fully resolved (explicit override or the default palette's
         # cycled fallback) so the frontend never has to reimplement that
         # logic — see config.status_color
-        "status_colors": {s: config.status_color(slug, s) for s in statuses},
+        "status_colors": {s: config.status_color(slug, s) for s in config.all_statuses(slug)},
         "archived_statuses": config.get_archived_statuses(slug),
+        "research": research,
+        "kinds": {
+            kind: {"statuses": config.get_statuses(slug, kind), "archived_statuses": config.get_archived_statuses(slug, kind)}
+            for kind in config.TASK_KINDS
+        } if research else None,
+        "personal": config.is_personal_project(slug),
         "members": config.get_member_roles(slug),
         "role": config.get_role(slug, user),
         "archived": config.is_project_archived(slug),
@@ -1985,10 +2129,10 @@ def project_set_status_color(slug: str, status: str, req: StatusColorRequest, us
         except ValueError as e:
             raise HTTPException(400, str(e))
         git_store.commit_all(config.WORKSPACE_DIR, f"Set {slug}'s {status} color", user)
-    return {"status_colors": {s: config.status_color(slug, s) for s in config.get_statuses(slug)}}
+    return {"status_colors": {s: config.status_color(slug, s) for s in config.all_statuses(slug)}}
 
 
-def _apply_statuses(slug: str, entries: list[StatusEntry], acting_user: str, remap_removed: dict[str, str] | None = None) -> None:
+def _apply_statuses(slug: str, entries: list[StatusEntry], acting_user: str, remap_removed: dict[str, str] | None = None, kind: str = "task") -> None:
     """Saves a new status list and moves existing tasks along with it:
     renamed statuses carry their tasks over; a removed status with tasks
     still in it is refused (409) — unless `remap_removed` says where those
@@ -1997,16 +2141,16 @@ def _apply_statuses(slug: str, entries: list[StatusEntry], acting_user: str, rem
     content_dir, git_root = config.resolve_scope(scope_dir)
     with git_store.LOCK:
         try:
-            config.normalize_statuses(slug, [e.model_dump() for e in entries])
+            config.normalize_statuses(slug, [e.model_dump() for e in entries], kind)
         except ValueError as err:
             raise HTTPException(400, str(err))
-        old = config.get_statuses(slug)
+        old = config.get_statuses(slug, kind)
         mapping: dict[str, str] = {}
         for e in entries:
             original = (e.original or e.name).strip()
             if original in old:
                 mapping[original] = e.name.strip()
-        tasks = [i for i in _list_items(scope_dir) if i.get("type") == "task"]
+        tasks = [i for i in _list_items(scope_dir) if i.get("type") == "task" and config.kind_in_project(slug, i) == kind]
         first_visible = next((e.name.strip() for e in entries if not e.archived), entries[0].name.strip())
         moves: list[tuple[dict, str]] = []
         for task in tasks:
@@ -2020,7 +2164,7 @@ def _apply_statuses(slug: str, entries: list[StatusEntry], acting_user: str, rem
                 raise HTTPException(409, f"{count} task(s) are still in '{status}' — move them to another status before removing it.")
             if new != status:
                 moves.append((task, new))
-        config.set_statuses(slug, [e.model_dump() for e in entries])
+        config.set_statuses(slug, [e.model_dump() for e in entries], kind)
         state_db.requests_remap_statuses(slug, mapping)
         for task, new in moves:
             path = index.find_path_by_id(content_dir, task["id"])
@@ -2038,8 +2182,22 @@ def _apply_statuses(slug: str, entries: list[StatusEntry], acting_user: str, rem
 
 @app.put("/api/projects/{slug}/statuses")
 def project_set_statuses(slug: str, req: StatusesRequest, user: str = Depends(require_project_admin)):
-    _apply_statuses(slug, req.statuses, user)
+    if req.kind != "task" and not config.is_research_project(slug):
+        raise HTTPException(400, "Only a project with the research workflow has investigation/artifact statuses.")
+    _apply_statuses(slug, req.statuses, user, kind=req.kind)
     _mirror_project_to_archeion(slug, user, "Update statuses")
+    return project_config(slug, user)
+
+
+@app.put("/api/projects/{slug}/workflow")
+def project_set_workflow(slug: str, req: WorkflowRequest, user: str = Depends(require_project_admin)):
+    if config.is_personal_project(slug):
+        raise HTTPException(400, "Personal projects don't use the research workflow.")
+    with git_store.LOCK:
+        in_use = {i.get("status") for i in _list_items(config.project_dir(slug)) if i.get("type") == "task"}
+        config.set_research_workflow(slug, req.research, in_use)
+        git_store.commit_all(config.WORKSPACE_DIR, f"{'Enable' if req.research else 'Disable'} research workflow in {slug}", user)
+    _publish_item_changed(config.project_dir(slug), None, user)
     return project_config(slug, user)
 
 
@@ -2056,6 +2214,46 @@ def _migrate_personal_project_statuses() -> None:
             _apply_statuses(slug, entries, "praxis", remap_removed={"done": "done"})
         except (HTTPException, vault.ProjectLocked) as err:
             print(f"personal status migration skipped for {slug}: {err}")
+
+
+def _migrate_project_to_research_locked(slug: str) -> bool:
+    """One-time move of a project from before the research workflow into it
+    (see config.needs_research_migration): every task it has becomes an
+    investigation, so none ends up an orphan task. Caller holds
+    git_store.LOCK; an encrypted project that's still sealed is left for
+    its next unlock (project_unlock calls this again)."""
+    if not config.needs_research_migration(slug):
+        return False
+    scope_dir = config.project_dir(slug)
+    try:
+        content_dir, git_root = config.resolve_scope(scope_dir)
+    except vault.ProjectLocked:
+        return False
+    for item in index.list_items(content_dir):
+        if item.get("type") != "task" or item.get("kind"):
+            continue
+        path = index.find_path_by_id(content_dir, item["id"])
+        if path is None:
+            continue
+        post = storage.load(path)
+        post.metadata["kind"] = "investigation"
+        path.write_bytes(frontmatter.dumps(post).encode("utf-8"))
+        index.reindex_item(content_dir, path)
+    config.adopt_research_workflow(slug)
+    message = f"Move {slug} to the research workflow: existing tasks become investigations"
+    git_store.commit_all(config.WORKSPACE_DIR, message, "praxis")
+    if git_root != config.WORKSPACE_DIR:
+        git_store.commit_all(git_root, message, "praxis")
+    return True
+
+
+def _migrate_projects_to_research() -> list[str]:
+    migrated = []
+    for slug in config.list_projects():
+        with git_store.LOCK:
+            if _migrate_project_to_research_locked(slug):
+                migrated.append(slug)
+    return migrated
 
 
 @app.put("/api/projects/{slug}/config")
@@ -2154,6 +2352,7 @@ def project_unlock(slug: str, req: UnlockRequest, user: str = Depends(require_pr
             raise HTTPException(401, "Wrong project password.")
         git_store.repo(content_dir)  # open (and cache) its own inner repo
         index.rebuild_scope(content_dir)  # the index had nothing for this project while it was sealed
+        _migrate_project_to_research_locked(slug)  # a sealed project couldn't be migrated at startup
     return {"ok": True}
 
 
