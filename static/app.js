@@ -1107,7 +1107,16 @@ historyBtn.addEventListener("click", openHistoryDialog);
 
 const PRINT_CSS = `
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono&family=IBM+Plex+Serif:wght@500;600&display=swap');
-@page { size: A4; margin: 20mm 18mm; }
+@page {
+  size: A4;
+  margin: 20mm 18mm;
+  /* Defining the margin boxes ourselves stops Chrome from printing its own
+     header and footer (date, title, URL) there — only a page number stays. */
+  @top-left { content: ""; }
+  @top-right { content: ""; }
+  @bottom-left { content: ""; }
+  @bottom-right { content: counter(page) " / " counter(pages); font: 8.5pt "IBM Plex Sans", sans-serif; color: #888; }
+}
 body { margin: 0; color: #111; font: 10.5pt/1.55 "IBM Plex Sans", system-ui, sans-serif; overflow-wrap: anywhere; }
 h1, h2, h3, h4 { font-family: "IBM Plex Serif", Georgia, serif; font-weight: 600; line-height: 1.3; break-after: avoid; }
 h1 { font-size: 20pt; margin: 0 0 12pt; }

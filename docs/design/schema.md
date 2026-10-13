@@ -516,7 +516,10 @@ images, `[[references]]` as links — laid out for A4 (`PRINT_CSS`, app.js),
 from a hidden iframe, through the browser's own print dialog ("Save as PDF").
 Nothing server-side: the PDF is exactly what the preview renders, for any
 document the editor opens (task, note, a repo's `.md`), with the item's title
-as the suggested file name. The header panel isn't included.
+as the suggested file name. The header panel isn't included. The page's own
+`@page` margin boxes (a page number, bottom right) keep Chrome from printing
+its date/title/URL header and footer; browsers without margin-box support
+(Firefox) still print them unless "Headers and footers" is unchecked.
 
 ### Notes: folders and two views
 
