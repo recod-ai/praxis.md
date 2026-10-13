@@ -511,6 +511,13 @@ goes at the end of its alt text, Obsidian-style — `![plot|400](…)` (pixels) 
 `![plot|50%](…)` (of the column). Plain Markdown otherwise, so the file still
 reads fine anywhere else (the `|400` just stays in the alt text there).
 
+**Export PDF**: the editor's PDF button prints the rendered preview — math,
+images, `[[references]]` as links — laid out for A4 (`PRINT_CSS`, app.js),
+from a hidden iframe, through the browser's own print dialog ("Save as PDF").
+Nothing server-side: the PDF is exactly what the preview renders, for any
+document the editor opens (task, note, a repo's `.md`), with the item's title
+as the suggested file name. The header panel isn't included.
+
 ### Notes: folders and two views
 
 Unlike tasks, notes can be organized into real folders — plain directories
