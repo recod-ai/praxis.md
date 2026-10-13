@@ -11,7 +11,7 @@ import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import frontmatter
 import git
@@ -112,6 +112,10 @@ class FolderSettingsRequest(BaseModel):
     project member's role or an item's header (see docs/design/schema.md)."""
 
     users: list[str] = []
+
+
+class FolderRenameRequest(BaseModel):
+    name: str  # the folder's new last segment only — renaming never moves it to another parent
 
 
 class MoveRequest(BaseModel):
@@ -374,8 +378,10 @@ def _sanitize_relpath(raw: str) -> str:
     """A folder path made only of sanitized segments, "/"-joined — used for
     both creating a folder and placing/moving a note into one. Empty
     segments (leading/trailing/doubled slashes, ".", "..") are dropped
-    rather than rejected, so "a//b/" and "a/b" land the same place."""
-    parts = [re.sub(r"[^\w-]", "-", part.strip()) for part in raw.split("/")]
+    rather than rejected, so "a//b/" and "a/b" land the same place. Spaces
+    are kept (runs collapsed to one) — a folder is named for people to read
+    in the tree, unlike a note's file, which is addressed by its id."""
+    parts = [re.sub(r"[^\w\- ]", "-", re.sub(r"\s+", " ", part).strip()) for part in raw.split("/")]
     return "/".join(p for p in parts if p and p != "." and p != "..")
 
 
@@ -554,6 +560,71 @@ def _delete_folder(scope_dir: Path, raw_path: str, acting_user: str) -> dict:
     return {"path": safe_path}
 
 
+_ATTACHMENT_FOLDER_PARAM = re.compile(r"(/attachments/[^?\s)\"']+\?folder=)([^)\s\"'&#]*)")
+
+
+def _rewrite_attachment_links(content_dir: Path, old_path: str, new_path: str) -> None:
+    """A note embeds an attachment by URL — `.../attachments/{file}?folder=
+    {path}` (see app.js's attachmentUrl) — so a folder rename has to rewrite
+    every such link pointing into the renamed subtree, or those images and
+    PDFs break. Any note in the scope can embed them, not only notes inside
+    the folder itself, hence the whole-scope scan."""
+    def fix(match: re.Match) -> str:
+        folder = unquote(match.group(2))
+        if folder == old_path or folder.startswith(old_path + "/"):
+            return match.group(1) + quote(new_path + folder[len(old_path):], safe="")
+        return match.group(0)
+
+    for path in storage.all_files(content_dir):
+        text = path.read_text(encoding="utf-8")
+        updated = _ATTACHMENT_FOLDER_PARAM.sub(fix, text)
+        if updated != text:
+            path.write_text(updated, encoding="utf-8")
+
+
+def _rename_folder(scope_dir: Path, raw_path: str, req: FolderRenameRequest, acting_user: str) -> dict:
+    """Renames a folder in place (same parent, new last segment) — its notes,
+    attachments and subfolders go with it. Same who-may rule as the settings
+    panel (_update_folder_settings): the folder's owner, an admin, or anyone
+    if it has no owner yet — unlike _delete_folder nobody's notes are lost,
+    so owning every note inside isn't required. A submodule folder, or one
+    holding a submodule, is refused: its path is baked into .gitmodules,
+    the registry and its Forgejo repo's name."""
+    safe_path = _sanitize_relpath(raw_path)
+    new_name = _sanitize_relpath(req.name.replace("/", " "))
+    if not safe_path or not new_name:
+        raise HTTPException(400, "Invalid folder name.")
+    parent_path = "/".join(safe_path.split("/")[:-1])
+    new_path = f"{parent_path}/{new_name}" if parent_path else new_name
+    content_dir, git_root = config.resolve_scope(scope_dir)
+    with git_store.LOCK:
+        root = _notes_root(content_dir)
+        folder_dir = root / safe_path
+        if not folder_dir.is_dir():
+            raise HTTPException(404, "Folder not found.")
+        if new_path == safe_path:
+            return _folder_info(root, safe_path)
+        registry = config.read_submodules_registry(root)
+        _refuse_inside_submodule(root, safe_path)
+        if any(key.startswith(safe_path + "/") for key in registry):
+            raise HTTPException(400, "This folder holds a git repository folder — it can't be renamed.")
+
+        owner = config.read_folder_config(folder_dir).get("owner")
+        if owner is not None and acting_user != owner and _role_for_scope(scope_dir, acting_user) != "admin":
+            raise HTTPException(403, f"Only {owner} (or an admin) can rename this folder.")
+        new_dir = root / new_path
+        # a case-only rename on a case-insensitive disk is the same directory
+        if new_dir.exists() and not (new_dir.samefile(folder_dir)):
+            raise HTTPException(409, f"A folder named {new_name} already exists there.")
+
+        folder_dir.rename(new_dir)
+        _rewrite_attachment_links(content_dir, safe_path, new_path)
+        index.rebuild_scope(content_dir)
+        if git_store.commit_all(git_root, f"Rename folder {safe_path} to {new_path}", acting_user):
+            _publish_item_changed(scope_dir, None, acting_user)
+    return _folder_info(root, new_path)
+
+
 def _update_folder_settings(scope_dir: Path, raw_path: str, req: FolderSettingsRequest, acting_user: str) -> dict:
     """The gear-icon panel: only the folder's own owner (or a project/kb
     admin, same escape hatch admins get everywhere else) can change who
@@ -582,7 +653,7 @@ def _update_folder_settings(scope_dir: Path, raw_path: str, req: FolderSettingsR
 
 def _submodule_repo_name(scope_dir: Path, safe_path: str) -> str:
     kind = "project" if _is_project_scope(scope_dir) else "kb"
-    return f"{kind}-{scope_dir.name}-{safe_path.replace('/', '-')}"
+    return f"{kind}-{scope_dir.name}-{re.sub(r'[/ ]', '-', safe_path)}"
 
 
 def _member_roles_for_scope(scope_dir: Path) -> dict[str, str]:
@@ -2396,6 +2467,13 @@ def project_folder_settings(
     return result
 
 
+@app.put("/api/projects/{slug}/folders/{folder_path:path}/name")
+def project_rename_folder(slug: str, folder_path: str, req: FolderRenameRequest, user: str = Depends(require_project_editor)):
+    result = _rename_folder(config.project_dir(slug), folder_path, req, acting_user=user)
+    _mirror_project_to_archeion(slug, user, f"Rename folder {folder_path}")
+    return result
+
+
 @app.post("/api/projects/{slug}/folders/{folder_path:path}/submodule")
 def project_convert_folder_submodule(slug: str, folder_path: str, user: str = Depends(require_project_editor)):
     return _convert_folder_to_submodule(config.project_dir(slug), folder_path, acting_user=user)
@@ -2659,6 +2737,13 @@ def kb_delete_folder(slug: str, folder_path: str, user: str = Depends(require_kb
 def kb_folder_settings(slug: str, folder_path: str, req: FolderSettingsRequest, user: str = Depends(require_kb_editor)):
     result = _update_folder_settings(config.kb_dir(slug), folder_path, req, acting_user=user)
     _mirror_kb_to_archeion(slug, user, f"Update settings for folder {folder_path}")
+    return result
+
+
+@app.put("/api/knowledge-bases/{slug}/folders/{folder_path:path}/name")
+def kb_rename_folder(slug: str, folder_path: str, req: FolderRenameRequest, user: str = Depends(require_kb_editor)):
+    result = _rename_folder(config.kb_dir(slug), folder_path, req, acting_user=user)
+    _mirror_kb_to_archeion(slug, user, f"Rename folder {folder_path}")
     return result
 
 

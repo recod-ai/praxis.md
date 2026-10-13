@@ -1485,6 +1485,7 @@ dialog form { display: flex; flex-direction: column; gap: 12px; padding: 20px; m
 .fs-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--surface-alt); color: var(--on-surface-variant); flex-shrink: 0; }
 .fs-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .fs-title h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.fs-name-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .fs-title .muted { font-size: 12px; overflow-wrap: anywhere; }
 .fs-section { display: flex; flex-direction: column; gap: 8px; }
 .fs-section h4 { margin: 0; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--on-surface-variant); font-weight: 600; }

@@ -442,6 +442,7 @@ const folderSettingsStatus = document.getElementById("folder-settings-status");
 const folderSettingsCloseBtn = document.getElementById("folder-settings-close");
 const folderSettingsSaveBtn = document.getElementById("folder-settings-save");
 const folderDeleteBtn = document.getElementById("folder-delete-btn");
+const folderRenameBtn = document.getElementById("folder-rename-btn");
 const attachmentViewerDialog = document.getElementById("attachment-viewer-dialog");
 const attachmentViewerBody = document.getElementById("attachment-viewer-body");
 const attachmentViewerCloseBtn = document.getElementById("attachment-viewer-close");
@@ -3670,8 +3671,9 @@ function openFolderSettings(folder) {
   folderSubmoduleRemoteSsh.value = folder.remote_ssh || "";
   folderSettingsSaveBtn.hidden = !folderSettingsCanManage; // nothing to save for a repository, or for someone who can't manage it
   folderDeleteBtn.textContent = isSubmodule ? "Unlink folder" : "Delete folder";
+  folderRenameBtn.hidden = isSubmodule || !folderSettingsCanManage; // same who-may as Save — see main.py's _rename_folder
   renderFolderUsersChips();
-  folderSettingsDialog.showModal();
+  if (!folderSettingsDialog.open) folderSettingsDialog.showModal();
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); // showModal() focuses the first field, which would pop the people list open
 }
 
@@ -3714,6 +3716,31 @@ folderSubmoduleToggle.addEventListener("change", async () => {
     folderSubmoduleToggle.disabled = false;
     folderSettingsStatus.textContent = (await res.json()).detail || "Could not convert this folder.";
   }
+});
+
+folderRenameBtn.addEventListener("click", async () => {
+  const oldPath = folderSettingsPath;
+  const oldName = oldPath.split("/").pop();
+  const newName = prompt("Rename folder to:", oldName);
+  if (!newName || !newName.trim() || newName.trim() === oldName) return;
+  folderSettingsStatus.textContent = "Renaming…";
+  const res = await fetch(`${foldersUrl()}/${oldPath}/name`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: newName.trim() }),
+  });
+  if (!res.ok) {
+    folderSettingsStatus.textContent = (await res.json()).detail || "Could not rename this folder.";
+    return;
+  }
+  const folder = await res.json();
+  if (currentNoteFolder === oldPath || currentNoteFolder.startsWith(`${oldPath}/`)) {
+    currentNoteFolder = folder.path + currentNoteFolder.slice(oldPath.length);
+  }
+  await loadNoteFolders();
+  await loadItems();
+  renderCurrentView();
+  openFolderSettings(folder); // refreshes the name/path shown; a dialog that's already open stays open
 });
 
 // Delete (normal folder) and Unlink (submodule folder) are the same server
