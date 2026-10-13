@@ -127,7 +127,8 @@ splits the project's tasks into **Investigations** (a hypothesis and a proof
 criterion), **Tasks** (engineering, each one must belong to an
 investigation) and **Artifacts** (a paper, patent or software release built
 on finished investigations), each with its own board and statuses — see
-docs/design/schema.md#research-workflow.
+docs/design/schema.md#research-workflow. For the people using it, a step-by-step
+guide: [docs/tutorial.md](docs/tutorial.md).
 
 ### Encrypting a project
 
