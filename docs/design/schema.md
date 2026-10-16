@@ -728,11 +728,12 @@ one empty commit, because `git submodule add` refuses a repo with none.
 
 ## Research workflow
 
-An opt-in, per-project way of working for the lab's hypothesis-driven
-protocol: no engineering effort exists in a vacuum — every task serves an
-open research question. Turned on from the project's Settings
-(**Research workflow**, admin-only, `PUT /api/projects/{slug}/workflow`,
-`workflow: research` in `project.yml`); personal projects can't use it.
+A per-project way of working for the lab's hypothesis-driven protocol: no
+engineering effort exists in a vacuum — every task serves an open research
+question. On by default for every new project; toggled from the project's
+Settings (**Research workflow**, admin-only, `PUT /api/projects/{slug}/workflow`,
+`workflow: research` or `none` in `project.yml`); personal projects can't use
+it.
 
 It adds no new item type. A research project's tasks come in three
 **kinds**, a `kind:` field on an ordinary `type: task` — so status,
@@ -794,7 +795,7 @@ first if any task uses a status the new task default lacks, so nothing
 loses its column. Turning it off writes `workflow: none` (the key is never
 dropped — see below) and leaves `kind:` and `kind_statuses:` in the files;
 every task is a plain task again until it's turned back on. A new project
-starts with `workflow: none`.
+starts with `workflow: research`.
 
 **Migration of existing projects** (`_migrate_projects_to_research`, at
 startup): a project with no `workflow:` key at all predates the workflow, and

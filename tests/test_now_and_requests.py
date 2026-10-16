@@ -14,6 +14,7 @@ def world():
     with TestClient(main.app) as owen:
         owen.post("/api/login", json={"username": "owen"})
         project = owen.post("/api/projects", json={"name": "Lab"}).json()["slug"]
+        owen.put(f"/api/projects/{project}/workflow", json={"research": False})  # a plain project — tasks need no investigation
         for name in ("ana", "bob"):
             owen.post(f"/api/projects/{project}/members", json={"username": name, "role": "editor"})
         ana, bob = TestClient(main.app), TestClient(main.app)
@@ -170,6 +171,7 @@ def test_transferred_owner_receives_the_request(world):
 def test_status_edit_renames_or_drops_pending_requests(world):
     owen, ana = world["owen"], world["ana"]
     p = owen.post("/api/projects", json={"name": "Statuses lab"}).json()["slug"]
+    owen.put(f"/api/projects/{p}/workflow", json={"research": False})  # a plain project — tasks need no investigation
     owen.post(f"/api/projects/{p}/members", json={"username": "ana", "role": "editor"})
     task = owen.post(f"/api/projects/{p}/items", json={"type": "task", "title": "t", "name": "t", "assigned_to": ["ana"], "status": "proposal"}).json()["id"]
     ana.post(f"/api/projects/{p}/items/{task}/status-requests", json={"to_status": "review"})

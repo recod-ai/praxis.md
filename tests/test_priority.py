@@ -13,6 +13,7 @@ def _project():
     with client:
         client.post("/api/login", json={"username": "owen"})
         slug = client.post("/api/projects", json={"name": "Priority lab"}).json()["slug"]
+        client.put(f"/api/projects/{slug}/workflow", json={"research": False})  # a plain project — tasks need no investigation
     return client, slug
 
 

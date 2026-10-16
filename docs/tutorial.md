@@ -171,6 +171,6 @@ orphaned.
 panel. Ask them, or ask them to transfer ownership (the ⇄ next to the owner's
 name).
 
-**"The project doesn't show Investigations/Tasks/Artifacts."** The project
-admin turns it on in **Settings → Research workflow**. New projects start
-with it off.
+**"The project doesn't show Investigations/Tasks/Artifacts."** Someone
+turned the workflow off; the project admin turns it back on in **Settings →
+Research workflow**. New projects start with it on.

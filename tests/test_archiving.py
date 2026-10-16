@@ -20,6 +20,7 @@ def test_archiving_a_project_moves_it_out_of_the_main_list_and_drops_its_tasks()
     client = _client()
     with client:
         slug = client.post("/api/projects", json={"name": "Old lab"}).json()["slug"]
+        client.put(f"/api/projects/{slug}/workflow", json={"research": False})  # a plain project — tasks need no investigation
         task_id = client.post(f"/api/projects/{slug}/items", json={"type": "task", "title": "Leftover", "assigned_to": ["owen"]}).json()["id"]
 
         listed = client.get("/api/projects").json()
@@ -45,6 +46,7 @@ def test_unarchiving_a_project_brings_it_back():
     client = _client()
     with client:
         slug = client.post("/api/projects", json={"name": "Revived lab"}).json()["slug"]
+        client.put(f"/api/projects/{slug}/workflow", json={"research": False})  # a plain project — tasks need no investigation
         client.post(f"/api/projects/{slug}/archive", json={"archived": True})
         client.post(f"/api/projects/{slug}/archive", json={"archived": False})
         listed = client.get("/api/projects").json()
@@ -55,6 +57,7 @@ def test_only_an_admin_can_archive_a_project():
     client = _client()
     with client:
         slug = client.post("/api/projects", json={"name": "Guarded lab"}).json()["slug"]
+        client.put(f"/api/projects/{slug}/workflow", json={"research": False})  # a plain project — tasks need no investigation
         client.post(f"/api/projects/{slug}/members", json={"username": "ana", "role": "editor"})
         ana = TestClient(main.app)
         with ana:

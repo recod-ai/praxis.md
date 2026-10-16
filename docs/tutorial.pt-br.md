@@ -179,6 +179,6 @@ as tarefas para outra investigação antes — o app não as deixa órfãs.
 cabeçalho. Peça a mudança ao owner, ou peça que transfira a posse (o ⇄ ao
 lado do nome do owner).
 
-**"O projeto não mostra Investigations/Tasks/Artifacts."** O admin do
-projeto ativa em **Settings → Research workflow**. Projetos novos começam com
-isso desligado.
+**"O projeto não mostra Investigations/Tasks/Artifacts."** Alguém desligou o
+workflow; o admin do projeto religa em **Settings → Research workflow**.
+Projetos novos já começam com ele ligado.

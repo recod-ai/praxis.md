@@ -87,6 +87,7 @@ def test_a_task_from_before_the_workflow_can_still_change_status():
     with client:
         client.post("/api/login", json={"username": "rita"})
         slug = client.post("/api/projects", json={"name": "Old lab"}).json()["slug"]
+        client.put(f"/api/projects/{slug}/workflow", json={"research": False})  # a plain project — tasks need no investigation
         old = _create(client, slug, status="review").json()["id"]
         client.put(f"/api/projects/{slug}/workflow", json={"research": True})
         # the implicit default list was written out, so "review" still exists
@@ -123,6 +124,7 @@ def test_plain_projects_ignore_kinds():
     with client:
         client.post("/api/login", json={"username": "rita"})
         slug = client.post("/api/projects", json={"name": "Plain lab"}).json()["slug"]
+        client.put(f"/api/projects/{slug}/workflow", json={"research": False})  # a plain project — tasks need no investigation
         assert _create(client, slug).status_code == 200  # no parent needed
         assert client.get(f"/api/projects/{slug}/config").json()["kinds"] is None
 
@@ -132,6 +134,7 @@ def test_projects_from_before_the_workflow_move_into_it_once():
     with client:
         client.post("/api/login", json={"username": "rita"})
         slug = client.post("/api/projects", json={"name": "Legacy lab"}).json()["slug"]
+        client.put(f"/api/projects/{slug}/workflow", json={"research": False})  # a plain project — tasks need no investigation
         parent = _create(client, slug, status="review").json()["id"]
         child = _create(client, slug, status="ready", parent=parent).json()["id"]
         # what a project created before the workflow existed looks like
@@ -160,3 +163,14 @@ def test_personal_projects_are_left_alone():
         slug = client.get("/api/me/personal-project").json()["slug"]
         assert slug not in main._migrate_projects_to_research()
         assert not config.is_research_project(slug)
+
+
+def test_new_projects_start_with_the_research_workflow():
+    client = TestClient(main.app)
+    with client:
+        client.post("/api/login", json={"username": "rita"})
+        slug = client.post("/api/projects", json={"name": "Fresh lab"}).json()["slug"]
+        cfg = client.get(f"/api/projects/{slug}/config").json()
+        assert cfg["research"] is True
+        assert cfg["kinds"]["investigation"]["statuses"] == config.DEFAULT_KIND_STATUSES["investigation"]
+        assert slug not in main._migrate_projects_to_research()  # nothing left to migrate

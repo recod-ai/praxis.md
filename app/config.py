@@ -551,7 +551,7 @@ def create_project(name: str, owner: str, icon: str | None = None) -> str:
         "name": name,
         "icon": icon or DEFAULT_PROJECT_ICON,
         "members": {owner: "admin"},
-        "workflow": NO_WORKFLOW,  # opt-in from Settings; also marks it as never needing the migration
+        "workflow": RESEARCH_WORKFLOW,  # on by default (off from Settings); also marks it as never needing the migration
     })
     return slug
 
