@@ -3598,6 +3598,10 @@ function attachmentsInCurrentFolder() {
 // not a new tab. iframe already renders a PDF with the browser's own
 // built-in viewer; an <img> does the same for an image.
 function openAttachmentViewer(att) {
+  if (attachmentIconFor(att.filename) === "picture_as_pdf") {
+    openPdfReader(att);
+    return;
+  }
   const url = attachmentUrl(att);
   attachmentViewerBody.innerHTML =
     attachmentIconFor(att.filename) === "picture_as_pdf"
@@ -3608,6 +3612,624 @@ function openAttachmentViewer(att) {
 
 attachmentViewerCloseBtn.addEventListener("click", () => attachmentViewerDialog.close());
 closeOnBackdropClick(attachmentViewerDialog);
+
+// --- PDF reader: the PDF on the left; on the right its reference in Google
+// Scholar's style and the reading notes (fichamento). Both live in the
+// PDF's reading note, an ordinary note in the same folder whose header
+// carries `pdf:` and `bibtex:` — see main.py's _reading_view. ---
+
+const pdfReaderDialog = document.getElementById("pdf-reader-dialog");
+const pdfReaderFrame = document.getElementById("pdf-reader-frame");
+const pdfRefSummary = document.getElementById("pdf-ref-summary");
+const pdfRefState = document.getElementById("pdf-ref-state");
+const pdfRefEdit = document.getElementById("pdf-ref-edit");
+const pdfRefForm = document.getElementById("pdf-ref-form");
+const pdfRefFields = [...pdfRefForm.querySelectorAll("[data-f]")];
+const pdfRefBibtexInput = document.getElementById("pdf-ref-bibtex-input");
+const pdfRefUndo = document.getElementById("pdf-ref-undo");
+const pdfRefBibtexWrap = document.getElementById("pdf-ref-bibtex-wrap");
+const pdfRefBibtex = document.getElementById("pdf-ref-bibtex");
+const pdfRefSource = document.getElementById("pdf-ref-source");
+const pdfRefSearch = document.getElementById("pdf-ref-search");
+const pdfRefQuery = document.getElementById("pdf-ref-query");
+const pdfRefFind = document.getElementById("pdf-ref-find");
+const pdfRefStatus = document.getElementById("pdf-ref-status");
+const pdfNotesTabs = document.getElementById("pdf-notes-tabs");
+const pdfNotesOpen = document.getElementById("pdf-notes-open");
+const pdfNotesHint = document.getElementById("pdf-notes-hint");
+const pdfNotesEmpty = document.getElementById("pdf-notes-empty");
+const pdfNotesStart = document.getElementById("pdf-notes-start");
+const pdfNotesLive = document.getElementById("pdf-notes-live");
+const pdfNotesEditorWrap = document.getElementById("pdf-notes-editor-wrap");
+const pdfNotesStatus = document.getElementById("pdf-notes-status");
+const pdfNotesEditor = createMarkdownEditor(document.getElementById("pdf-notes-editor"), {
+  placeholder: "Summary, key contributions, method, quotes…",
+});
+
+let readerAtt = null; // the attachment open in the reader
+let readerData = null; // GET .../attachments/{file}/reading
+let readerNote = null; // { id, version } of the reading note, once loaded
+let readerSaveTimer = null;
+let readerSaving = null; // the in-flight save, so closing can wait for it
+let readerLoading = false; // setValue while loading isn't an edit
+let readerTab = "live"; // "live" (rendered, edited block by block) or "source"
+let readerBlock = null; // { index, start, end } — the block whose markdown is open, as offsets into the note
+let refMode = "fields"; // how the reference form edits: "fields" or "bibtex"
+let refSaveTimer = null;
+let refSaving = null;
+let refDirty = false; // edited since the last save
+let refBefore = null; // the BibTeX when editing began, for "Undo my changes"
+
+function readingUrl(att, suffix = "") {
+  return `${attachmentsBaseUrl()}/${encodeURIComponent(att.filename)}/reading${suffix}?folder=${encodeURIComponent(att.folder || "")}`;
+}
+
+function setReaderStatus(el, text, isError) {
+  el.textContent = text || "";
+  el.classList.toggle("error", !!isError);
+}
+
+function canEditReader() {
+  return currentRoleForScope() !== "guest";
+}
+
+// Scholar's result line: "A Vaswani, N Shazeer, N Parmar… - Advances in neural …, 2017"
+function scholarByline(record) {
+  const authors = (record.authors || []).map((a) => {
+    const initials = (a.given || "").split(/[\s.-]+/).filter(Boolean).map((p) => p[0]).join("");
+    return `${initials} ${a.family}`.trim();
+  });
+  const shown = authors.slice(0, 3).join(", ") + (authors.length > 3 ? "…" : "");
+  const venue = record.type === "preprint" ? (record.arxiv ? `arXiv preprint arXiv:${record.arxiv}` : record.venue || "Preprint") : record.venue;
+  return [shown, [venue, record.year].filter(Boolean).join(", ")].filter(Boolean).join(" - ");
+}
+
+// the summary, the BibTeX and the search — everything but the form, which
+// stays as typed while its saves come back
+function renderReferenceView() {
+  const data = readerData;
+  if (data.record) {
+    const c = data.citation;
+    pdfRefSummary.innerHTML =
+      `<p class="pdf-ref-title">${escapeAttr(data.record.title)}</p>` +
+      `<p class="pdf-ref-byline">${escapeAttr(scholarByline(data.record))}</p>` +
+      `<p class="pdf-ref-citation">${escapeAttr(c.before)}<i>${escapeAttr(c.venue)}</i>${escapeAttr(c.after)}</p>`;
+    pdfRefBibtex.textContent = data.bibtex;
+    pdfRefSource.textContent = data.bib_source && data.bib_source !== "manual" ? `via ${data.bib_source}` : "edited by hand";
+    pdfRefBibtexWrap.hidden = false;
+  } else {
+    const h = data.hints || {};
+    const found = [h.doi && `DOI ${h.doi}`, h.arxiv && `arXiv ${h.arxiv}`].filter(Boolean).join(" · ");
+    pdfRefSummary.innerHTML = `<p class="pdf-ref-empty">No reference yet.` +
+      (found ? ` This PDF mentions ${escapeAttr(found)}.` : "") +
+      (canEditReader() ? " Find it below, or type it in with the pencil." : "") + `</p>`;
+    pdfRefBibtexWrap.hidden = true;
+  }
+  pdfRefSummary.classList.toggle("editable", canEditReader());
+  pdfRefSummary.title = canEditReader() ? "Click to edit the reference" : "";
+}
+
+function renderReaderReference() {
+  const canEdit = canEditReader();
+  pdfRefForm.hidden = true;
+  pdfRefSummary.hidden = false;
+  pdfRefEdit.hidden = !canEdit;
+  pdfRefSearch.hidden = !canEdit;
+  setReaderStatus(pdfRefState, "");
+  renderReferenceView();
+  const h = readerData.hints || {};
+  pdfRefQuery.value = h.doi || (h.arxiv ? `arXiv:${h.arxiv}` : h.title || "");
+}
+
+// --- the reference form: its fields, or the BibTeX itself ---
+
+function fieldsRecord() {
+  const r = {};
+  for (const el of pdfRefFields) r[el.dataset.f] = el.value.trim();
+  r.authors = r.authors.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
+    if (!l.includes(",")) {
+      const parts = l.split(/\s+/);
+      return { family: parts.pop(), given: parts.join(" ") };
+    }
+    const [family, ...given] = l.split(",");
+    return { family: family.trim(), given: given.join(",").trim() };
+  });
+  return r;
+}
+
+function fillRefFields(record) {
+  const r = record || { type: "article" };
+  for (const el of pdfRefFields) {
+    const f = el.dataset.f;
+    el.value = f === "authors" ? (r.authors || []).map((a) => (a.given ? `${a.family}, ${a.given}` : a.family)).join("\n")
+      : f === "type" ? r.type || "article" : r[f] == null ? "" : String(r[f]);
+  }
+  showRefType();
+}
+
+// the venue's label and the type's own fields follow the type
+function showRefType() {
+  const type = pdfRefForm.querySelector('[data-f="type"]').value;
+  document.getElementById("pdf-ref-venue-label").textContent =
+    type === "inproceedings" ? "Conference" : type === "preprint" ? "Repository (if not arXiv)" : "Journal";
+  for (const el of pdfRefForm.querySelectorAll("[data-only]")) el.hidden = el.dataset.only !== type;
+  for (const el of pdfRefForm.querySelectorAll("[data-not]")) el.hidden = el.dataset.not === type;
+}
+
+function setRefMode(mode) {
+  refMode = mode;
+  for (const b of pdfRefForm.querySelectorAll("[data-ref-mode]")) b.classList.toggle("active", b.dataset.refMode === mode);
+  document.getElementById("pdf-ref-fields").hidden = mode !== "fields";
+  document.getElementById("pdf-ref-raw").hidden = mode !== "bibtex";
+  if (mode === "fields") fillRefFields(readerData.record);
+  else pdfRefBibtexInput.value = readerData.bibtex;
+}
+
+async function openRefEditor(focusField) {
+  if (!canEditReader() || !readerData) return;
+  refBefore = readerData.bibtex;
+  pdfRefUndo.hidden = true;
+  pdfRefSummary.hidden = true;
+  pdfRefEdit.hidden = true;
+  pdfRefForm.hidden = false;
+  setRefMode(refMode);
+  setReaderStatus(pdfRefStatus, "");
+  const target = refMode === "fields" ? pdfRefForm.querySelector(`[data-f="${focusField || "title"}"]`) : pdfRefBibtexInput;
+  target.focus();
+}
+
+async function closeRefEditor() {
+  await flushReference();
+  if (!pdfRefStatus.classList.contains("error")) renderReaderReference();
+}
+
+async function saveReference() {
+  clearTimeout(refSaveTimer);
+  refSaveTimer = null;
+  if (!refDirty) return;
+  refDirty = false;
+  let url, body;
+  if (refMode === "fields") {
+    const record = fieldsRecord();
+    if (!record.title) {
+      setReaderStatus(pdfRefState, "Needs a title", true);
+      return;
+    }
+    url = readingUrl(readerAtt, "/reference");
+    body = record;
+  } else {
+    url = readingUrl(readerAtt, "/bibtex");
+    body = { bibtex: pdfRefBibtexInput.value };
+  }
+  setReaderStatus(pdfRefState, "Saving…");
+  refSaving = fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    const res = await refSaving;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setReaderStatus(pdfRefState, "Not saved", true);
+      setReaderStatus(pdfRefStatus, (typeof data.detail === "string" && data.detail) || "Could not save the reference.", true);
+      return;
+    }
+    const hadNote = readerData.note_id;
+    readerData = data;
+    adoptNoteVersion(data);
+    renderReferenceView();
+    setReaderStatus(pdfRefState, "Saved");
+    setReaderStatus(pdfRefStatus, "");
+    pdfRefUndo.hidden = data.bibtex === refBefore;
+    if (!hadNote && data.note_id) {
+      await loadReaderNote();
+      loadItems(); // the reading note shows up in the folder
+    }
+  } finally {
+    refSaving = null;
+  }
+}
+
+function referenceEdited() {
+  refDirty = true;
+  setReaderStatus(pdfRefState, "Unsaved…");
+  clearTimeout(refSaveTimer);
+  refSaveTimer = setTimeout(saveReference, AUTOSAVE_DELAY);
+}
+
+async function flushReference() {
+  if (refSaving) await refSaving;
+  if (refDirty) await saveReference();
+}
+
+for (const el of pdfRefFields) {
+  el.addEventListener("input", referenceEdited);
+  if (el.dataset.f === "type") el.addEventListener("change", showRefType);
+}
+pdfRefBibtexInput.addEventListener("input", referenceEdited);
+for (const b of pdfRefForm.querySelectorAll("[data-ref-mode]")) {
+  b.addEventListener("click", async () => {
+    if (b.dataset.refMode === refMode) return;
+    await flushReference(); // the other mode starts from what was saved
+    if (!pdfRefStatus.classList.contains("error")) setRefMode(b.dataset.refMode);
+  });
+}
+pdfRefEdit.addEventListener("click", () => openRefEditor());
+pdfRefSummary.addEventListener("click", (e) => {
+  if (!canEditReader()) return;
+  const field = e.target.closest(".pdf-ref-byline") ? "authors" : e.target.closest(".pdf-ref-citation") ? "venue" : "title";
+  openRefEditor(field);
+});
+document.getElementById("pdf-ref-done").addEventListener("click", closeRefEditor);
+pdfRefForm.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  e.preventDefault(); // Esc closes the form, not the reader
+  e.stopPropagation();
+  closeRefEditor().then(() => pdfRefEdit.focus());
+});
+pdfRefUndo.addEventListener("click", async () => {
+  clearTimeout(refSaveTimer);
+  refDirty = false;
+  if (refSaving) await refSaving;
+  const res = await fetch(readingUrl(readerAtt, "/bibtex"), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ bibtex: refBefore }),
+  });
+  if (!res.ok) return;
+  readerData = await res.json();
+  adoptNoteVersion(readerData);
+  renderReferenceView();
+  setRefMode(refMode);
+  pdfRefUndo.hidden = true;
+  setReaderStatus(pdfRefState, "Saved");
+  setReaderStatus(pdfRefStatus, "");
+});
+
+// a reference change rewrites the note's header, so its version moves; the
+// notes' next save starts from it unless body edits are already on their way
+// (those are merged by the server instead)
+function adoptNoteVersion(view) {
+  if (readerNote && view.note_version && !readerSaveTimer && !readerSaving) readerNote.version = view.note_version;
+}
+
+async function loadReaderNote() {
+  readerNote = null;
+  readerBlock = null;
+  pdfNotesEmpty.hidden = !!readerData.note_id;
+  pdfNotesStart.hidden = !canEditReader();
+  pdfNotesTabs.hidden = pdfNotesOpen.hidden = !readerData.note_id;
+  pdfNotesLive.hidden = pdfNotesEditorWrap.hidden = pdfNotesHint.hidden = true;
+  setReaderStatus(pdfNotesStatus, "");
+  if (!readerData.note_id) return;
+  const res = await fetch(`${itemsBaseUrl()}/${readerData.note_id}`);
+  if (!res.ok) {
+    setReaderStatus(pdfNotesStatus, "Could not load the reading notes.", true);
+    return;
+  }
+  const note = await res.json();
+  readerNote = { id: note.id, version: note.version };
+  readerLoading = true;
+  pdfNotesEditor.setValue(note.body);
+  readerLoading = false;
+  pdfNotesEditor.setOption("readOnly", !note.permissions.can_edit_body);
+  showReaderTab(readerTab);
+}
+
+async function openPdfReader(att) {
+  readerAtt = att;
+  readerData = null;
+  document.getElementById("pdf-reader-name").textContent = att.filename;
+  document.getElementById("pdf-reader-newtab").href = attachmentUrl(att);
+  pdfReaderFrame.src = attachmentUrl(att);
+  pdfRefSummary.innerHTML = '<p class="pdf-ref-empty">Loading…</p>';
+  pdfRefSummary.hidden = false;
+  pdfRefForm.hidden = pdfRefBibtexWrap.hidden = pdfRefEdit.hidden = true;
+  setReaderStatus(pdfRefStatus, "");
+  setReaderStatus(pdfRefState, "");
+  pdfNotesLive.hidden = pdfNotesEditorWrap.hidden = pdfNotesHint.hidden = pdfNotesEmpty.hidden = true;
+  if (!pdfReaderDialog.open) pdfReaderDialog.showModal();
+  const res = await fetch(readingUrl(att));
+  if (!res.ok) {
+    pdfRefSummary.innerHTML = '<p class="pdf-ref-empty">Could not read this PDF\'s details.</p>';
+    return;
+  }
+  readerData = await res.json();
+  renderReaderReference();
+  await loadReaderNote();
+}
+
+// a lookup/start answers with the whole reading view again
+async function applyReaderResponse(res, doneMessage) {
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    setReaderStatus(pdfRefStatus, (typeof body.detail === "string" && body.detail) || "Something went wrong.", true);
+    return false;
+  }
+  const hadNote = readerData && readerData.note_id;
+  readerData = body;
+  adoptNoteVersion(body);
+  renderReaderReference();
+  if (!hadNote && body.note_id) await loadReaderNote();
+  setReaderStatus(pdfRefStatus, doneMessage);
+  loadItems(); // the reading note shows up in the folder
+  return true;
+}
+
+pdfRefSearch.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  pdfRefFind.disabled = true;
+  await flushReference();
+  setReaderStatus(pdfRefStatus, "Searching Crossref, arXiv, Semantic Scholar, OpenAlex…");
+  try {
+    const res = await fetch(readingUrl(readerAtt, "/lookup"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: pdfRefQuery.value.trim() || null }),
+    });
+    await applyReaderResponse(res, "Reference found.");
+  } finally {
+    pdfRefFind.disabled = false;
+  }
+});
+
+document.getElementById("pdf-ref-copy").addEventListener("click", () => copyText(readerData.bibtex, "BibTeX"));
+
+pdfNotesStart.addEventListener("click", async () => {
+  const res = await fetch(readingUrl(readerAtt), { method: "POST" });
+  if ((await applyReaderResponse(res, "")) && readerTab === "source") pdfNotesEditor.focus();
+});
+
+// --- reading notes, live: the note rendered block by block (marked's
+// top-level tokens); a click opens just that block's markdown. The note's
+// text stays in the CodeMirror editor that Source shows, so both modes, the
+// autosave and the merge work on the same text. ---
+
+const LIVE_HINT = "Click any part to edit its markdown. <kbd>Esc</kbd> or a click outside renders it; <kbd>↑</kbd> <kbd>↓</kbd> at the edges move between blocks.";
+
+// the blocks with their offsets in the note; null when the lexer's raw text
+// doesn't add back up to the note (it normalized something), so offsets
+// can't be trusted — Source is the way to edit that note
+function noteBlocks(md) {
+  const blocks = [];
+  let pos = 0;
+  for (const token of marked.lexer(md)) {
+    const raw = token.raw.replace(/\n+$/, "");
+    if (token.type !== "space" && raw.trim()) blocks.push({ start: pos, end: pos + raw.length, raw, token });
+    pos += token.raw.length;
+  }
+  return pos === md.length ? blocks : null;
+}
+
+function blockKind(token) {
+  if (token.type === "heading") return `Heading ${token.depth}`;
+  if (token.type === "paragraph" && /^\$\$[\s\S]*\$\$$/.test(token.raw.trim())) return "Math";
+  return { list: "List", table: "Table", blockquote: "Quote", code: "Code", hr: "Divider", html: "HTML" }[token.type] || "Paragraph";
+}
+
+function autosizeTextarea(ta) {
+  ta.style.height = "auto";
+  ta.style.height = `${ta.scrollHeight}px`;
+}
+
+function renderReaderLive(focus = null) {
+  const md = pdfNotesEditor.getValue();
+  const blocks = noteBlocks(md);
+  if (!blocks) {
+    showReaderTab("source");
+    setReaderStatus(pdfNotesStatus, "This note can only be edited as source.");
+    return;
+  }
+  const canEdit = !pdfNotesEditor.getOption("readOnly");
+  readerBlock = null;
+  pdfNotesLive.innerHTML = "";
+  if (focus && focus.index >= blocks.length) {
+    blocks.push({ start: md.length, end: md.length, raw: "", token: { type: "paragraph", raw: "" } });
+    focus = { ...focus, index: blocks.length - 1 };
+  }
+  blocks.forEach((block, i) => {
+    const el = document.createElement("div");
+    el.className = "live-block";
+    el.dataset.index = i;
+    if (canEdit && focus && focus.index === i) {
+      el.classList.add("editing");
+      const kind = blockKind(block.token);
+      el.innerHTML = `<span class="live-block-kind">${kind}</span>`;
+      const ta = document.createElement("textarea");
+      ta.value = block.raw;
+      ta.spellcheck = false;
+      ta.setAttribute("aria-label", `Markdown of this ${kind.toLowerCase()}`);
+      el.appendChild(ta);
+      readerBlock = { index: i, start: block.start, end: block.end, count: blocks.length };
+      wireLiveBlock(ta);
+      requestAnimationFrame(() => {
+        autosizeTextarea(ta);
+        ta.focus();
+        const pos = focus.atEnd ? ta.value.length : 0;
+        ta.setSelectionRange(pos, pos);
+      });
+    } else {
+      el.innerHTML = linkifyReferences(renderMarkdownWithMath(block.raw));
+      if (canEdit) {
+        el.tabIndex = 0;
+        el.classList.add("editable");
+        el.addEventListener("mousedown", (e) => {
+          if (e.button !== 0 || e.target.closest("a")) return;
+          e.preventDefault();
+          editLiveBlock(i, true);
+        });
+        el.addEventListener("keydown", (e) => {
+          if (e.key !== "Enter") return;
+          e.preventDefault();
+          editLiveBlock(i, true);
+        });
+      }
+    }
+    pdfNotesLive.appendChild(el);
+  });
+  if (canEdit) {
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "live-add";
+    add.textContent = "+ Add a paragraph";
+    add.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      finishLiveBlock();
+      const text = pdfNotesEditor.getValue();
+      const gap = !text.trim() ? "" : text.endsWith("\n\n") ? "" : text.endsWith("\n") ? "\n" : "\n\n";
+      if (gap) pdfNotesEditor.replaceRange(gap, pdfNotesEditor.posFromIndex(text.length));
+      renderReaderLive({ index: Infinity, atEnd: true });
+    });
+    pdfNotesLive.appendChild(add);
+  }
+}
+
+// typing goes straight into the note (and so to the autosave); the block is
+// rendered again when it's left
+function wireLiveBlock(ta) {
+  ta.addEventListener("input", () => {
+    autosizeTextarea(ta);
+    const b = readerBlock;
+    if (!b) return;
+    pdfNotesEditor.replaceRange(ta.value, pdfNotesEditor.posFromIndex(b.start), pdfNotesEditor.posFromIndex(b.end));
+    b.end = b.start + ta.value.length;
+  });
+  ta.addEventListener("blur", () => {
+    setTimeout(() => {
+      if (readerBlock && document.activeElement !== ta && ta.isConnected) {
+        finishLiveBlock();
+        renderReaderLive();
+      }
+    }, 0);
+  });
+  ta.addEventListener("keydown", (e) => {
+    const b = readerBlock;
+    if (!b) return;
+    if (e.key === "Escape") {
+      e.preventDefault(); // Esc renders the block, it doesn't close the reader
+      e.stopPropagation();
+      const index = b.index;
+      finishLiveBlock();
+      renderReaderLive();
+      pdfNotesLive.querySelector(`.live-block[data-index="${index}"]`)?.focus();
+    } else if (e.key === "ArrowUp" && ta.selectionStart === 0 && ta.selectionEnd === 0 && b.index > 0) {
+      e.preventDefault();
+      editLiveBlock(b.index - 1, true);
+    } else if (e.key === "ArrowDown" && ta.selectionStart === ta.value.length && b.index < b.count - 1) {
+      e.preventDefault();
+      editLiveBlock(b.index + 1, false);
+    }
+  });
+}
+
+// an emptied block leaves no blank lines behind
+function finishLiveBlock() {
+  const b = readerBlock;
+  readerBlock = null;
+  if (!b || b.end !== b.start) return;
+  const text = pdfNotesEditor.getValue();
+  let end = b.end;
+  while (text[end] === "\n") end++;
+  if (end > b.start) pdfNotesEditor.replaceRange("", pdfNotesEditor.posFromIndex(b.start), pdfNotesEditor.posFromIndex(end));
+}
+
+function editLiveBlock(index, atEnd) {
+  const removed = readerBlock && readerBlock.end === readerBlock.start && readerBlock.index < index;
+  finishLiveBlock();
+  renderReaderLive({ index: removed ? index - 1 : index, atEnd });
+}
+
+pdfNotesLive.addEventListener("click", async (e) => {
+  const link = e.target.closest(".ref-link");
+  if (!link) return;
+  await flushReaderNote();
+  pdfReaderDialog.close();
+  openItem(link.dataset.refId);
+});
+
+function showReaderTab(tab) {
+  readerTab = tab;
+  finishLiveBlock();
+  for (const b of pdfNotesTabs.querySelectorAll("button")) b.classList.toggle("active", b.dataset.tab === tab);
+  const live = tab === "live";
+  pdfNotesLive.hidden = !live || !readerNote;
+  pdfNotesEditorWrap.hidden = live || !readerNote;
+  const canEdit = !pdfNotesEditor.getOption("readOnly");
+  pdfNotesHint.hidden = !live || !readerNote || !canEdit;
+  pdfNotesHint.innerHTML = LIVE_HINT;
+  if (!readerNote) return;
+  if (live) renderReaderLive();
+  else requestAnimationFrame(() => pdfNotesEditor.refresh());
+}
+for (const b of pdfNotesTabs.querySelectorAll("button")) b.addEventListener("click", () => showReaderTab(b.dataset.tab));
+
+// autosave like the main editor (same endpoint, same merge of concurrent
+// edits), just without the conflict-resolution UI: a real conflict asks to
+// reopen the notes in the full editor
+async function saveReaderNote() {
+  clearTimeout(readerSaveTimer);
+  readerSaveTimer = null;
+  if (!readerNote) return;
+  const note = readerNote;
+  setReaderStatus(pdfNotesStatus, "Saving…");
+  readerSaving = fetch(`${itemsBaseUrl()}/${note.id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ body: pdfNotesEditor.getValue(), base_version: note.version }),
+  });
+  try {
+    const res = await readerSaving;
+    const body = await res.json().catch(() => ({}));
+    if (res.ok) {
+      note.version = body.version;
+      if (body.merged && readerNote === note) {
+        readerLoading = true;
+        pdfNotesEditor.setValue(body.body);
+        readerLoading = false;
+        if (readerTab === "live") renderReaderLive(); // the open block's offsets no longer hold
+      }
+      setReaderStatus(pdfNotesStatus, body.merged ? "Saved — merged with someone else's edit." : "Saved.");
+    } else {
+      const detail = body.detail;
+      setReaderStatus(pdfNotesStatus, (detail && (detail.reason || detail)) || "Could not save.", true);
+    }
+  } finally {
+    readerSaving = null;
+  }
+}
+
+pdfNotesEditor.on("change", () => {
+  if (readerLoading || !readerNote) return;
+  setReaderStatus(pdfNotesStatus, "Unsaved changes…");
+  clearTimeout(readerSaveTimer);
+  readerSaveTimer = setTimeout(saveReaderNote, AUTOSAVE_DELAY);
+});
+
+async function flushReaderNote() {
+  finishLiveBlock();
+  if (readerSaveTimer) await saveReaderNote();
+  else if (readerSaving) await readerSaving;
+}
+
+pdfNotesOpen.addEventListener("click", async () => {
+  await flushReaderNote();
+  const id = readerData.note_id;
+  pdfReaderDialog.close();
+  await loadItems();
+  openItem(id);
+});
+
+async function closePdfReader() {
+  await Promise.all([flushReaderNote(), flushReference()]);
+  pdfReaderDialog.close();
+}
+document.getElementById("pdf-reader-close").addEventListener("click", closePdfReader);
+pdfReaderDialog.addEventListener("cancel", (e) => {
+  e.preventDefault(); // Esc: save first, then close
+  closePdfReader();
+});
+pdfReaderDialog.addEventListener("close", () => {
+  pdfReaderFrame.src = "about:blank"; // stop holding the PDF in memory
+  readerNote = null;
+  readerBlock = null;
+});
 
 async function deleteAttachment(att, e) {
   e.stopPropagation();

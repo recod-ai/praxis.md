@@ -617,6 +617,54 @@ holding an `<img>` or an `<iframe>`) instead of navigating away or
 downloading; this is the browser's own built-in image/PDF renderer, just
 inside a modal, not a library this app ships.
 
+### Reading a PDF: reference and reading notes
+
+Opening a PDF attachment opens the **reader**: the PDF on the left (the
+browser's own viewer, in an iframe), and on the right its **reference** and
+its **reading notes** (fichamento). Both live in the PDF's **reading note** —
+an ordinary note in the same folder whose header carries `pdf:` (the
+attachment's file name) and, once set, `bibtex:` (plus `bib_source:`). Its
+body is the fichamento, started from `templates/knowledge/reading.md`. It's
+created on the first lookup or "Start reading notes", lists in the folder
+like any note, and opens in the full editor from the reader. One per PDF.
+
+**Find reference** (`POST .../attachments/{file}/reading/lookup`, `app/bib.py`)
+reads the PDF's first page (`pypdf`) for a DOI, an arXiv id and a title (the
+largest text, skipping arXiv's sideways stamp), then asks public APIs that
+need no key: Crossref for a DOI; arXiv for an arXiv id, then Semantic
+Scholar / OpenAlex for the published version; Semantic Scholar, OpenAlex,
+Crossref and an arXiv title search for a title alone. A match needs a title
+similarity of 0.85, so nothing is set rather than the wrong paper. The
+search box can override what the PDF says (a DOI, an arXiv id or a title).
+DBLP is left out — it sits behind a bot challenge API clients can't pass —
+and Semantic Scholar's keyless pool is shared, so a lookup there can fall
+back to the preprint when it's busy; trying again later can upgrade it.
+
+The reference is written **in Google Scholar's style**: its BibTeX layout
+(key `vaswani2017attention`, its field order, `field={value}`, titles and
+venues in sentence case, Scholar's names for common venues) and its APA
+line. Unlike Scholar, acronyms keep their case (BERT, not Bert).
+
+The reference can be **edited by hand**, as fields (`PUT .../reading/reference`:
+type, title, authors, venue, volume, number, pages, year, publisher, DOI,
+arXiv id) or as the BibTeX itself (`PUT .../reading/bibtex`; it must parse to
+at least a title). Either way it autosaves and its `bib_source` becomes
+`manual`. Fields are written as typed — no sentence case, no Scholar venue
+names, and the DOI kept — and the APA line shows the stored BibTeX as it is,
+since a looked-up one is already in Scholar's style. A reference is a fact about the PDF, not the note owner's call, so
+anyone who may write in the folder can set it — these routes write those
+two header fields themselves instead of going through the owner-only
+header save. PDFs inside a submodule folder open in the plain viewer.
+
+The reading notes open in **Live** mode: the note rendered, split into
+marked's top-level blocks (a heading, a paragraph, a list, a table, a math
+display), where a click opens just that block's markdown and Esc or a click
+outside renders it again. Typing goes straight into the note's text — the
+same CodeMirror document the **Source** mode shows — so the autosave and the
+merge of concurrent edits are the main editor's. Blocks are found by offset
+in the note's text; a note whose blocks don't add back up to it (marked
+normalized something) is edited in Source.
+
 ### Submodule folders
 
 A folder can be a **git submodule** instead of a plain directory of

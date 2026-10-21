@@ -14,6 +14,18 @@ never cross that boundary.
 from pathlib import Path
 
 import frontmatter
+import yaml
+from frontmatter.default_handlers import SafeDumper as _FrontmatterDumper
+
+
+def _str_representer(dumper, value: str):
+    """Multi-line header values (a BibTeX entry, a long hypothesis) are
+    written as YAML block text, readable in the file, not one escaped line."""
+    style = "|" if "\n" in value else None
+    return dumper.represent_scalar("tag:yaml.org,2002:str", value, style=style)
+
+
+yaml.add_representer(str, _str_representer, Dumper=_FrontmatterDumper)
 
 
 def all_files(scope_dir: Path) -> list[Path]:

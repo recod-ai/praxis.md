@@ -513,6 +513,86 @@
     </div>
   </dialog>
 
+  <dialog id="pdf-reader-dialog" aria-labelledby="pdf-reader-name">
+    <div id="pdf-reader-topbar">
+      <span class="material-symbols-outlined" aria-hidden="true">picture_as_pdf</span>
+      <span id="pdf-reader-name"></span>
+      <a id="pdf-reader-newtab" class="btn-icon" target="_blank" rel="noopener" title="Open the PDF in a new tab" aria-label="Open the PDF in a new tab"><span class="material-symbols-outlined" aria-hidden="true">open_in_new</span></a>
+      <button type="button" id="pdf-reader-close" class="btn-icon" aria-label="Close"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
+    </div>
+    <div id="pdf-reader-body">
+      <iframe id="pdf-reader-frame" title="PDF"></iframe>
+      <aside id="pdf-reader-side">
+        <section class="pdf-side-section">
+          <div class="pdf-notes-head">
+            <h3 class="pdf-side-title">Reference</h3>
+            <span id="pdf-ref-state" class="muted pdf-save-state"></span>
+            <button type="button" id="pdf-ref-edit" class="btn-icon" title="Edit the reference" aria-label="Edit the reference"><span class="material-symbols-outlined" aria-hidden="true">edit</span></button>
+          </div>
+          <div id="pdf-ref-summary"></div>
+          <div id="pdf-ref-form" hidden>
+            <div id="pdf-ref-modes" class="segmented" role="group" aria-label="Edit the reference as">
+              <button type="button" data-ref-mode="fields" class="active">Fields</button>
+              <button type="button" data-ref-mode="bibtex">BibTeX</button>
+            </div>
+            <div id="pdf-ref-fields" class="pdf-ref-fields">
+              <label class="wide">Title<input type="text" data-f="title" /></label>
+              <label class="wide">Authors <span class="muted">one per line, Family, Given</span><textarea data-f="authors" rows="4" spellcheck="false"></textarea></label>
+              <label>Type<select data-f="type"><option value="inproceedings">Conference paper</option><option value="article">Journal article</option><option value="preprint">Preprint</option></select></label>
+              <label>Year<input type="text" data-f="year" inputmode="numeric" /></label>
+              <label class="wide"><span id="pdf-ref-venue-label">Journal</span><input type="text" data-f="venue" /></label>
+              <label data-only="preprint" class="wide">arXiv id<input type="text" data-f="arxiv" spellcheck="false" placeholder="1706.03762" /></label>
+              <label data-not="preprint">Volume<input type="text" data-f="volume" /></label>
+              <label data-not="preprint">Number<input type="text" data-f="number" /></label>
+              <label data-not="preprint">Pages<input type="text" data-f="pages" /></label>
+              <label>Publisher<input type="text" data-f="publisher" /></label>
+              <label class="wide">DOI<input type="text" data-f="doi" spellcheck="false" /></label>
+            </div>
+            <div id="pdf-ref-raw" hidden>
+              <textarea id="pdf-ref-bibtex-input" rows="10" spellcheck="false" aria-label="BibTeX" placeholder="@article{key,&#10;  title={…},&#10;  author={…},&#10;  year={…}&#10;}"></textarea>
+            </div>
+            <div class="pdf-ref-actions">
+              <button type="button" id="pdf-ref-undo" hidden>Undo my changes</button>
+              <span class="spacer"></span>
+              <button type="button" id="pdf-ref-done" class="btn-primary">Done</button>
+            </div>
+          </div>
+          <div id="pdf-ref-bibtex-wrap" hidden>
+            <div class="pdf-ref-bibtex-head">
+              <span>BibTeX</span>
+              <span id="pdf-ref-source" class="muted"></span>
+              <button type="button" id="pdf-ref-copy" class="btn-icon" title="Copy BibTeX" aria-label="Copy BibTeX"><span class="material-symbols-outlined" aria-hidden="true">content_copy</span></button>
+            </div>
+            <pre id="pdf-ref-bibtex"></pre>
+          </div>
+          <form id="pdf-ref-search">
+            <input type="text" id="pdf-ref-query" autocomplete="off" placeholder="DOI, arXiv id or title" aria-label="DOI, arXiv id or title" />
+            <button type="submit" id="pdf-ref-find" class="btn-tonal"><span class="material-symbols-outlined icon-inline" aria-hidden="true">travel_explore</span> Find reference</button>
+          </form>
+          <p id="pdf-ref-status" class="muted"></p>
+        </section>
+        <section class="pdf-side-section pdf-notes-section">
+          <div class="pdf-notes-head">
+            <h3 class="pdf-side-title">Reading notes</h3>
+            <div id="pdf-notes-tabs" class="segmented" role="group" aria-label="Editing mode" hidden>
+              <button type="button" data-tab="live" class="active">Live</button>
+              <button type="button" data-tab="source">Source</button>
+            </div>
+            <button type="button" id="pdf-notes-open" class="btn-icon" hidden title="Open as a note" aria-label="Open as a note"><span class="material-symbols-outlined" aria-hidden="true">open_in_full</span></button>
+          </div>
+          <p id="pdf-notes-hint" class="muted" hidden></p>
+          <div id="pdf-notes-empty">
+            <p class="muted">Summary, contributions, method, quotes — a note kept next to this PDF.</p>
+            <button type="button" id="pdf-notes-start" class="btn-tonal">Start reading notes</button>
+          </div>
+          <div id="pdf-notes-live" class="markdown-live" hidden></div>
+          <div id="pdf-notes-editor-wrap" hidden><textarea id="pdf-notes-editor"></textarea></div>
+          <span id="pdf-notes-status" class="muted"></span>
+        </section>
+      </aside>
+    </div>
+  </dialog>
+
   <dialog id="history-dialog">
     <h2 style="margin:0">Version history</h2>
     <div id="history-list"></div>
