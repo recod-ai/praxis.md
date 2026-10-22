@@ -3627,8 +3627,8 @@ const pdfRefForm = document.getElementById("pdf-ref-form");
 const pdfRefFields = [...pdfRefForm.querySelectorAll("[data-f]")];
 const pdfRefBibtexInput = document.getElementById("pdf-ref-bibtex-input");
 const pdfRefUndo = document.getElementById("pdf-ref-undo");
-const pdfRefBibtexWrap = document.getElementById("pdf-ref-bibtex-wrap");
-const pdfRefBibtex = document.getElementById("pdf-ref-bibtex");
+const pdfRefCopyRow = document.getElementById("pdf-ref-copy-row");
+const pdfRefFindToggle = document.getElementById("pdf-ref-find-toggle");
 const pdfRefSource = document.getElementById("pdf-ref-source");
 const pdfRefSearch = document.getElementById("pdf-ref-search");
 const pdfRefQuery = document.getElementById("pdf-ref-query");
@@ -3684,29 +3684,34 @@ function scholarByline(record) {
   return [shown, [venue, record.year].filter(Boolean).join(", ")].filter(Boolean).join(" - ");
 }
 
-// the summary, the BibTeX and the search — everything but the form, which
-// stays as typed while its saves come back
+// the summary — the title and Scholar's one line of details, nothing more,
+// so the notes keep the room; the BibTeX and the APA line are copied, not
+// shown. The form, when open, stays as typed while its saves come back.
 function renderReferenceView() {
   const data = readerData;
+  const canEdit = canEditReader();
   if (data.record) {
-    const c = data.citation;
     pdfRefSummary.innerHTML =
       `<p class="pdf-ref-title">${escapeAttr(data.record.title)}</p>` +
-      `<p class="pdf-ref-byline">${escapeAttr(scholarByline(data.record))}</p>` +
-      `<p class="pdf-ref-citation">${escapeAttr(c.before)}<i>${escapeAttr(c.venue)}</i>${escapeAttr(c.after)}</p>`;
-    pdfRefBibtex.textContent = data.bibtex;
+      `<p class="pdf-ref-byline">${escapeAttr(scholarByline(data.record))}</p>`;
     pdfRefSource.textContent = data.bib_source && data.bib_source !== "manual" ? `via ${data.bib_source}` : "edited by hand";
-    pdfRefBibtexWrap.hidden = false;
   } else {
     const h = data.hints || {};
     const found = [h.doi && `DOI ${h.doi}`, h.arxiv && `arXiv ${h.arxiv}`].filter(Boolean).join(" · ");
     pdfRefSummary.innerHTML = `<p class="pdf-ref-empty">No reference yet.` +
       (found ? ` This PDF mentions ${escapeAttr(found)}.` : "") +
-      (canEditReader() ? " Find it below, or type it in with the pencil." : "") + `</p>`;
-    pdfRefBibtexWrap.hidden = true;
+      (canEdit ? " Find it below, or type it in with the pencil." : "") + `</p>`;
   }
-  pdfRefSummary.classList.toggle("editable", canEditReader());
-  pdfRefSummary.title = canEditReader() ? "Click to edit the reference" : "";
+  pdfRefCopyRow.hidden = !data.record || !pdfRefForm.hidden;
+  pdfRefFindToggle.hidden = !canEdit || !data.record || !pdfRefForm.hidden;
+  pdfRefSummary.classList.toggle("editable", canEdit);
+  pdfRefSummary.title = canEdit ? "Click to edit the reference" : "";
+}
+
+function showRefSearch(show) {
+  pdfRefSearch.hidden = !show;
+  pdfRefFindToggle.setAttribute("aria-expanded", String(show));
+  pdfRefFindToggle.classList.toggle("active", show);
 }
 
 function renderReaderReference() {
@@ -3714,12 +3719,17 @@ function renderReaderReference() {
   pdfRefForm.hidden = true;
   pdfRefSummary.hidden = false;
   pdfRefEdit.hidden = !canEdit;
-  pdfRefSearch.hidden = !canEdit;
   setReaderStatus(pdfRefState, "");
   renderReferenceView();
+  showRefSearch(canEdit && !readerData.record); // with a reference, the search waits behind its button
   const h = readerData.hints || {};
   pdfRefQuery.value = h.doi || (h.arxiv ? `arXiv:${h.arxiv}` : h.title || "");
 }
+
+pdfRefFindToggle.addEventListener("click", () => {
+  showRefSearch(pdfRefSearch.hidden);
+  if (!pdfRefSearch.hidden) pdfRefQuery.select();
+});
 
 // --- the reference form: its fields, or the BibTeX itself ---
 
@@ -3770,7 +3780,8 @@ async function openRefEditor(focusField) {
   refBefore = readerData.bibtex;
   pdfRefUndo.hidden = true;
   pdfRefSummary.hidden = true;
-  pdfRefEdit.hidden = true;
+  pdfRefEdit.hidden = pdfRefCopyRow.hidden = pdfRefFindToggle.hidden = true;
+  showRefSearch(false);
   pdfRefForm.hidden = false;
   setRefMode(refMode);
   setReaderStatus(pdfRefStatus, "");
@@ -3922,7 +3933,7 @@ async function openPdfReader(att) {
   pdfReaderFrame.src = attachmentUrl(att);
   pdfRefSummary.innerHTML = '<p class="pdf-ref-empty">Loading…</p>';
   pdfRefSummary.hidden = false;
-  pdfRefForm.hidden = pdfRefBibtexWrap.hidden = pdfRefEdit.hidden = true;
+  pdfRefForm.hidden = pdfRefCopyRow.hidden = pdfRefEdit.hidden = pdfRefFindToggle.hidden = true;
   setReaderStatus(pdfRefStatus, "");
   setReaderStatus(pdfRefState, "");
   pdfNotesLive.hidden = pdfNotesEditorWrap.hidden = pdfNotesHint.hidden = pdfNotesEmpty.hidden = true;
@@ -3950,6 +3961,8 @@ async function applyReaderResponse(res, doneMessage) {
   renderReaderReference();
   if (!hadNote && body.note_id) await loadReaderNote();
   setReaderStatus(pdfRefStatus, doneMessage);
+  // a success note goes away on its own — the panel's room is the notes'
+  if (doneMessage) setTimeout(() => pdfRefStatus.textContent === doneMessage && setReaderStatus(pdfRefStatus, ""), 3000);
   loadItems(); // the reading note shows up in the folder
   return true;
 }
@@ -3972,6 +3985,10 @@ pdfRefSearch.addEventListener("submit", async (e) => {
 });
 
 document.getElementById("pdf-ref-copy").addEventListener("click", () => copyText(readerData.bibtex, "BibTeX"));
+document.getElementById("pdf-ref-copy-apa").addEventListener("click", () => {
+  const c = readerData.citation;
+  copyText(c.before + c.venue + c.after, "Citation");
+});
 
 pdfNotesStart.addEventListener("click", async () => {
   const res = await fetch(readingUrl(readerAtt), { method: "POST" });
@@ -3983,7 +4000,7 @@ pdfNotesStart.addEventListener("click", async () => {
 // text stays in the CodeMirror editor that Source shows, so both modes, the
 // autosave and the merge work on the same text. ---
 
-const LIVE_HINT = "Click any part to edit its markdown. <kbd>Esc</kbd> or a click outside renders it; <kbd>↑</kbd> <kbd>↓</kbd> at the edges move between blocks.";
+const LIVE_HINT = "Click a part to edit its markdown; <kbd>Esc</kbd> renders it, <kbd>↑</kbd> <kbd>↓</kbd> move between parts.";
 
 // the blocks with their offsets in the note; null when the lexer's raw text
 // doesn't add back up to the note (it normalized something), so offsets
@@ -4025,7 +4042,10 @@ function renderReaderLive(focus = null) {
     blocks.push({ start: md.length, end: md.length, raw: "", token: { type: "paragraph", raw: "" } });
     focus = { ...focus, index: blocks.length - 1 };
   }
+  // the note's # title repeats the reference's title just above it — Source still shows it
+  const first = readerData?.record && blocks[0]?.token.type === "heading" && blocks[0].token.depth === 1 ? 1 : 0;
   blocks.forEach((block, i) => {
+    if (i < first) return;
     const el = document.createElement("div");
     el.className = "live-block";
     el.dataset.index = i;
@@ -4038,7 +4058,7 @@ function renderReaderLive(focus = null) {
       ta.spellcheck = false;
       ta.setAttribute("aria-label", `Markdown of this ${kind.toLowerCase()}`);
       el.appendChild(ta);
-      readerBlock = { index: i, start: block.start, end: block.end, count: blocks.length };
+      readerBlock = { index: i, start: block.start, end: block.end, count: blocks.length, first };
       wireLiveBlock(ta);
       requestAnimationFrame(() => {
         autosizeTextarea(ta);
@@ -4110,7 +4130,7 @@ function wireLiveBlock(ta) {
       finishLiveBlock();
       renderReaderLive();
       pdfNotesLive.querySelector(`.live-block[data-index="${index}"]`)?.focus();
-    } else if (e.key === "ArrowUp" && ta.selectionStart === 0 && ta.selectionEnd === 0 && b.index > 0) {
+    } else if (e.key === "ArrowUp" && ta.selectionStart === 0 && ta.selectionEnd === 0 && b.index > b.first) {
       e.preventDefault();
       editLiveBlock(b.index - 1, true);
     } else if (e.key === "ArrowDown" && ta.selectionStart === ta.value.length && b.index < b.count - 1) {

@@ -1530,29 +1530,34 @@ dialog form { display: flex; flex-direction: column; gap: 12px; padding: 20px; m
 .pdf-side-section { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
 .pdf-side-section + .pdf-side-section { border-top: 1px solid var(--border); }
 .pdf-side-title { margin: 0; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--on-surface-variant); font-weight: 600; }
-.pdf-ref-title { font-family: "IBM Plex Serif", Georgia, serif; font-weight: 600; font-size: 17px; line-height: 1.35; margin: 0; }
-.pdf-ref-byline { color: var(--success, #1e7a3c); font-size: 13px; margin: 0; }
-.pdf-ref-citation { font-size: 13px; line-height: 1.5; margin: 0; padding: 8px 10px; border-radius: var(--shape-sm); background: var(--surface-alt); }
+.pdf-ref-title { font-family: "IBM Plex Serif", Georgia, serif; font-weight: 600; font-size: 15px; line-height: 1.3; margin: 0; }
+.pdf-ref-byline { color: var(--success); font-size: 12.5px; line-height: 1.4; margin: 0; }
 .pdf-ref-empty { font-size: 13px; color: var(--on-surface-variant); margin: 0; }
-.pdf-ref-bibtex-head { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
-.pdf-ref-bibtex-head .muted { flex: 1; font-weight: 400; }
-#pdf-ref-bibtex { margin: 0; padding: 10px; border-radius: var(--shape-sm); background: var(--surface-alt); font: 12px/1.5 "IBM Plex Mono", ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; }
 .pdf-save-state { font-size: 12px; }
 .pdf-save-state.error { color: var(--danger); }
-#pdf-ref-summary { display: flex; flex-direction: column; gap: 8px; }
+#pdf-ref-summary { display: flex; flex-direction: column; gap: 3px; }
 #pdf-ref-summary.editable { cursor: text; border-radius: var(--shape-sm); padding: 4px 8px; margin: -4px -8px; }
 #pdf-ref-summary.editable:hover { background: var(--surface-alt); }
-#pdf-ref-form { display: flex; flex-direction: column; gap: 10px; padding: 10px; border-radius: var(--shape-sm); background: var(--edit-bg); box-shadow: inset 3px 0 0 var(--edit-line); }
+#pdf-ref-form { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border-radius: var(--shape-sm); background: var(--edit-bg); box-shadow: inset 3px 0 0 var(--edit-line); }
 #pdf-ref-form .segmented { align-self: flex-start; }
-.pdf-ref-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
-.pdf-ref-fields label { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 11.5px; font-weight: 500; color: var(--on-surface-variant); }
+.pdf-ref-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 8px; }
+.pdf-ref-fields label { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 11px; font-weight: 500; color: var(--on-surface-variant); }
 .pdf-ref-fields label.wide { grid-column: 1 / -1; }
+.pdf-ref-fields label.span2 { grid-column: span 2; }
+.pdf-ref-fields label[hidden] { display: none; }
 .pdf-ref-fields label .muted { font-weight: 400; }
-.pdf-ref-fields input, .pdf-ref-fields select, .pdf-ref-fields textarea { width: 100%; min-width: 0; box-sizing: border-box; font-size: 13px; color: var(--on-surface); }
+.pdf-ref-fields input, .pdf-ref-fields select, .pdf-ref-fields textarea { width: 100%; min-width: 0; box-sizing: border-box; font-size: 12.5px; padding: 4px 8px; min-height: 0; color: var(--on-surface); }
 .pdf-ref-fields textarea, #pdf-ref-bibtex-input { font: 12px/1.5 "IBM Plex Mono", ui-monospace, monospace; resize: vertical; }
 #pdf-ref-bibtex-input { width: 100%; box-sizing: border-box; }
 .pdf-ref-actions { display: flex; align-items: center; gap: 8px; }
 .pdf-ref-actions .spacer { flex: 1; }
+.pdf-ref-actions button { padding: 4px 12px; font-size: 12.5px; min-height: 0; }
+#pdf-ref-copy-row { display: flex; align-items: center; gap: 6px; }
+#pdf-ref-copy-row .muted { flex: 1; text-align: right; font-size: 11.5px; }
+.pdf-ref-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px 2px 8px; min-height: 0; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--primary); font-size: 12px; font-weight: 500; }
+.pdf-ref-chip:hover { border-color: var(--primary); background: var(--surface-alt); }
+.pdf-ref-chip .material-symbols-outlined { font-size: 15px; }
+#pdf-ref-find-toggle.active { color: var(--primary); }
 #pdf-ref-search { display: flex; gap: 6px; }
 #pdf-ref-query { flex: 1; min-width: 0; }
 #pdf-ref-status { margin: 0; font-size: 12px; min-height: 1em; }

@@ -645,6 +645,12 @@ The reference is written **in Google Scholar's style**: its BibTeX layout
 venues in sentence case, Scholar's names for common venues) and its APA
 line. Unlike Scholar, acronyms keep their case (BERT, not Bert).
 
+The panel stays compact so the notes keep the room: the title and Scholar's
+one line of details, with buttons that copy the BibTeX and the APA line
+rather than showing them. A click on it opens the fields; the search for a
+reference sits behind its own button once there is one. In Live mode the
+note's `#` title isn't shown either, since it repeats the reference's.
+
 The reference can be **edited by hand**, as fields (`PUT .../reading/reference`:
 type, title, authors, venue, volume, number, pages, year, publisher, DOI,
 arXiv id) or as the BibTeX itself (`PUT .../reading/bibtex`; it must parse to

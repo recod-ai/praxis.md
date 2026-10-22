@@ -529,6 +529,7 @@
           <div class="pdf-notes-head">
             <h3 class="pdf-side-title">Reference</h3>
             <span id="pdf-ref-state" class="muted pdf-save-state"></span>
+            <button type="button" id="pdf-ref-find-toggle" class="btn-icon" title="Find the reference again" aria-label="Find the reference again" aria-expanded="false"><span class="material-symbols-outlined" aria-hidden="true">travel_explore</span></button>
             <button type="button" id="pdf-ref-edit" class="btn-icon" title="Edit the reference" aria-label="Edit the reference"><span class="material-symbols-outlined" aria-hidden="true">edit</span></button>
           </div>
           <div id="pdf-ref-summary"></div>
@@ -539,19 +540,19 @@
             </div>
             <div id="pdf-ref-fields" class="pdf-ref-fields">
               <label class="wide">Title<input type="text" data-f="title" /></label>
-              <label class="wide">Authors <span class="muted">one per line, Family, Given</span><textarea data-f="authors" rows="4" spellcheck="false"></textarea></label>
-              <label>Type<select data-f="type"><option value="inproceedings">Conference paper</option><option value="article">Journal article</option><option value="preprint">Preprint</option></select></label>
+              <label class="wide">Authors <span class="muted">one per line, Family, Given</span><textarea data-f="authors" rows="2" spellcheck="false"></textarea></label>
+              <label class="span2">Type<select data-f="type"><option value="inproceedings">Conference paper</option><option value="article">Journal article</option><option value="preprint">Preprint</option></select></label>
               <label>Year<input type="text" data-f="year" inputmode="numeric" /></label>
-              <label class="wide"><span id="pdf-ref-venue-label">Journal</span><input type="text" data-f="venue" /></label>
-              <label data-only="preprint" class="wide">arXiv id<input type="text" data-f="arxiv" spellcheck="false" placeholder="1706.03762" /></label>
+              <label class="span2"><span id="pdf-ref-venue-label">Journal</span><input type="text" data-f="venue" /></label>
+              <label data-only="preprint">arXiv id<input type="text" data-f="arxiv" spellcheck="false" placeholder="1706.03762" /></label>
               <label data-not="preprint">Volume<input type="text" data-f="volume" /></label>
               <label data-not="preprint">Number<input type="text" data-f="number" /></label>
               <label data-not="preprint">Pages<input type="text" data-f="pages" /></label>
               <label>Publisher<input type="text" data-f="publisher" /></label>
-              <label class="wide">DOI<input type="text" data-f="doi" spellcheck="false" /></label>
+              <label class="span2">DOI<input type="text" data-f="doi" spellcheck="false" /></label>
             </div>
             <div id="pdf-ref-raw" hidden>
-              <textarea id="pdf-ref-bibtex-input" rows="10" spellcheck="false" aria-label="BibTeX" placeholder="@article{key,&#10;  title={…},&#10;  author={…},&#10;  year={…}&#10;}"></textarea>
+              <textarea id="pdf-ref-bibtex-input" rows="7" spellcheck="false" aria-label="BibTeX" placeholder="@article{key,&#10;  title={…},&#10;  author={…},&#10;  year={…}&#10;}"></textarea>
             </div>
             <div class="pdf-ref-actions">
               <button type="button" id="pdf-ref-undo" hidden>Undo my changes</button>
@@ -559,13 +560,10 @@
               <button type="button" id="pdf-ref-done" class="btn-primary">Done</button>
             </div>
           </div>
-          <div id="pdf-ref-bibtex-wrap" hidden>
-            <div class="pdf-ref-bibtex-head">
-              <span>BibTeX</span>
-              <span id="pdf-ref-source" class="muted"></span>
-              <button type="button" id="pdf-ref-copy" class="btn-icon" title="Copy BibTeX" aria-label="Copy BibTeX"><span class="material-symbols-outlined" aria-hidden="true">content_copy</span></button>
-            </div>
-            <pre id="pdf-ref-bibtex"></pre>
+          <div id="pdf-ref-copy-row" hidden>
+            <button type="button" id="pdf-ref-copy" class="pdf-ref-chip"><span class="material-symbols-outlined" aria-hidden="true">content_copy</span>BibTeX</button>
+            <button type="button" id="pdf-ref-copy-apa" class="pdf-ref-chip"><span class="material-symbols-outlined" aria-hidden="true">content_copy</span>APA</button>
+            <span id="pdf-ref-source" class="muted"></span>
           </div>
           <form id="pdf-ref-search">
             <input type="text" id="pdf-ref-query" autocomplete="off" placeholder="DOI, arXiv id or title" aria-label="DOI, arXiv id or title" />
