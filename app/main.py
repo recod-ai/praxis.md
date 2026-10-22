@@ -1127,6 +1127,63 @@ def _delete_attachment(scope_dir: Path, raw_path: str, filename: str, acting_use
     return {"folder": safe_path, "filename": filename}
 
 
+_ATTACHMENT_FILE_LINK = re.compile(r"(/attachments/)([^/?\s)\"']+)(\?folder=)([^)\s\"'&#]*)")
+
+
+def _rename_attachment(scope_dir: Path, raw_path: str, filename: str, req: RenameRequest, acting_user: str) -> dict:
+    """Renames an attachment in place, keeping its extension. A note embeds
+    it by URL (see _rewrite_attachment_links) and a PDF's reading note
+    points at it by `pdf:`, so both follow the new name. Same write gate as
+    uploading into the folder — nothing is lost, unlike _delete_attachment."""
+    safe_path = _sanitize_relpath(raw_path)
+    content_dir, git_root = config.resolve_scope(scope_dir)
+    with git_store.LOCK:
+        root = _notes_root(content_dir)
+        _refuse_inside_submodule(root, safe_path)
+        folder_dir = root / safe_path
+        entries = config.read_attachments_index(folder_dir)
+        if filename not in entries or not (folder_dir / filename).is_file():
+            raise HTTPException(404, "Attachment not found.")
+        decision = check_folder_write(config.read_folder_config(folder_dir), _role_for_scope(scope_dir, acting_user), acting_user)
+        if not decision.allowed:
+            raise HTTPException(403, decision.reason)
+
+        ext = Path(filename).suffix.lower()
+        stem = req.filename.strip()
+        if stem.lower().endswith(ext):
+            stem = stem[: -len(ext)]
+        new_name = _sanitize_filename(f"{stem.strip() or 'file'}{ext}")
+        if new_name == filename:
+            return {"folder": safe_path, "filename": filename}
+        if new_name in entries or (folder_dir / new_name).exists():
+            raise HTTPException(409, f"A file named {new_name} already exists here.")
+
+        (folder_dir / filename).rename(folder_dir / new_name)
+        entries = {(new_name if k == filename else k): v for k, v in entries.items()}
+        config.write_attachments_index(folder_dir, entries)
+
+        def fix(match: re.Match) -> str:
+            if unquote(match.group(2)) == filename and unquote(match.group(4)) == safe_path:
+                return match.group(1) + quote(new_name, safe="") + match.group(3) + match.group(4)
+            return match.group(0)
+
+        for path in storage.all_files(content_dir):
+            text = path.read_text(encoding="utf-8")
+            updated = _ATTACHMENT_FILE_LINK.sub(fix, text)
+            if updated != text:
+                path.write_text(updated, encoding="utf-8")
+        note = _reading_note(content_dir, safe_path, filename)
+        if note:
+            path = index.find_path_by_id(content_dir, note["id"])
+            post = storage.load(path)
+            post.metadata["pdf"] = new_name
+            path.write_bytes(frontmatter.dumps(post).encode("utf-8"))
+        index.rebuild_scope(content_dir)
+        if git_store.commit_all(git_root, f"Rename {filename} to {new_name} in {safe_path or '(root)'}", acting_user):
+            _publish_item_changed(scope_dir, note["id"] if note else None, acting_user)
+    return {"folder": safe_path, "filename": new_name}
+
+
 # --- reading a PDF: its reference and the reading note ---
 #
 # Each PDF attachment can have one reading note: an ordinary note in the
@@ -2741,6 +2798,13 @@ def project_set_reference_fields(slug: str, filename: str, req: ReferenceRequest
     return result
 
 
+@app.put("/api/projects/{slug}/attachments/{filename}/filename")
+def project_rename_attachment(slug: str, filename: str, req: RenameRequest, folder: str = "", user: str = Depends(require_project_editor)):
+    result = _rename_attachment(config.project_dir(slug), folder, filename, req, acting_user=user)
+    _mirror_project_to_archeion(slug, user, f"Rename {filename} to {result['filename']}")
+    return result
+
+
 @app.delete("/api/projects/{slug}/attachments/{filename}")
 def project_delete_attachment(slug: str, filename: str, folder: str = "", user: str = Depends(require_project_editor)):
     result = _delete_attachment(config.project_dir(slug), folder, filename, acting_user=user)
@@ -3042,6 +3106,13 @@ def kb_set_reference(slug: str, filename: str, req: BibtexRequest, folder: str =
 def kb_set_reference_fields(slug: str, filename: str, req: ReferenceRequest, folder: str = "", user: str = Depends(require_kb_editor)):
     result = _set_reference_fields(config.kb_dir(slug), folder, filename, req, user)
     _mirror_kb_to_archeion(slug, user, f"Update the reference of {filename}")
+    return result
+
+
+@app.put("/api/knowledge-bases/{slug}/attachments/{filename}/filename")
+def kb_rename_attachment(slug: str, filename: str, req: RenameRequest, folder: str = "", user: str = Depends(require_kb_editor)):
+    result = _rename_attachment(config.kb_dir(slug), folder, filename, req, acting_user=user)
+    _mirror_kb_to_archeion(slug, user, f"Rename {filename} to {result['filename']}")
     return result
 
 

@@ -195,3 +195,27 @@ def test_reference_fields_are_written_as_typed():
         # the citation keeps the case it was typed in
         c = view["citation"]
         assert c["before"] + c["venue"] + c["after"] == "Vaswani, A. (2018). Attention Is All You Need. Nature Machine Intelligence, 3(4), 1-10."
+
+
+def test_rename_carries_the_reading_note_and_embeds_along():
+    client = TestClient(main.app)
+    with client:
+        slug, url = _project_with_pdf(client, name="Rename lab")
+        note_id = client.post(url).json()["note_id"]
+        link = f"[paper](/api/projects/{slug}/attachments/attention.pdf?folder=papers)"
+        other = client.post(f"/api/projects/{slug}/items", json={"type": "knowledge", "title": "Links"}).json()["id"]
+        client.put(f"/api/projects/{slug}/items/{other}", json={"body": link})
+
+        base = f"/api/projects/{slug}/attachments"
+        res = client.put(f"{base}/attention.pdf/filename?folder=papers", json={"filename": "Vaswani 2017.pdf"})
+        assert res.status_code == 200, res.text
+        assert res.json()["filename"] == "Vaswani-2017.pdf"  # extension kept, name sanitized like an upload
+
+        assert client.get(f"{base}/attention.pdf?folder=papers").status_code == 404
+        assert client.get(f"{base}/Vaswani-2017.pdf?folder=papers").status_code == 200
+        assert client.get(f"{base}/Vaswani-2017.pdf/reading?folder=papers").json()["note_id"] == note_id
+        assert client.get(f"/api/projects/{slug}/items/{note_id}").json()["metadata"]["pdf"] == "Vaswani-2017.pdf"
+        assert "/attachments/Vaswani-2017.pdf?folder=papers" in client.get(f"/api/projects/{slug}/items/{other}").json()["body"]
+
+        client.post(base, data={"folder": "papers"}, files={"file": ("other.pdf", PAPER)})
+        assert client.put(f"{base}/other.pdf/filename?folder=papers", json={"filename": "Vaswani-2017"}).status_code == 409

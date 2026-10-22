@@ -517,11 +517,13 @@
     <div id="pdf-reader-topbar">
       <span class="material-symbols-outlined" aria-hidden="true">picture_as_pdf</span>
       <span id="pdf-reader-name"></span>
+      <input type="text" id="pdf-reader-name-input" hidden autocomplete="off" spellcheck="false" aria-label="File name" />
+      <button type="button" id="pdf-reader-maximize" class="btn-icon" title="Maximize" aria-label="Maximize"><span class="material-symbols-outlined" aria-hidden="true">fullscreen</span></button>
       <a id="pdf-reader-newtab" class="btn-icon" target="_blank" rel="noopener" title="Open the PDF in a new tab" aria-label="Open the PDF in a new tab"><span class="material-symbols-outlined" aria-hidden="true">open_in_new</span></a>
       <button type="button" id="pdf-reader-close" class="btn-icon" aria-label="Close"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
     </div>
     <div id="pdf-reader-body">
-      <iframe id="pdf-reader-frame" title="PDF"></iframe>
+      <iframe id="pdf-reader-frame" title="PDF" allowfullscreen></iframe>
       <aside id="pdf-reader-side">
         <section class="pdf-side-section">
           <div class="pdf-notes-head">

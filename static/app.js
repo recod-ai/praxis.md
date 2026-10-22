@@ -3605,7 +3605,7 @@ function openAttachmentViewer(att) {
   const url = attachmentUrl(att);
   attachmentViewerBody.innerHTML =
     attachmentIconFor(att.filename) === "picture_as_pdf"
-      ? `<iframe src="${url}" title="${escapeAttr(att.filename)}"></iframe>`
+      ? `<iframe src="${url}" title="${escapeAttr(att.filename)}" allowfullscreen></iframe>`
       : `<img src="${url}" alt="${escapeAttr(att.filename)}" />`;
   attachmentViewerDialog.showModal();
 }
@@ -3916,8 +3916,9 @@ async function loadReaderNote() {
 async function openPdfReader(att) {
   readerAtt = att;
   readerData = null;
-  document.getElementById("pdf-reader-name").textContent = att.filename;
-  document.getElementById("pdf-reader-newtab").href = attachmentUrl(att);
+  pdfReaderNameInput.hidden = true;
+  pdfReaderName.hidden = false;
+  showReaderName(att);
   pdfReaderFrame.src = attachmentUrl(att);
   pdfRefSummary.innerHTML = '<p class="pdf-ref-empty">Loading…</p>';
   pdfRefSummary.hidden = false;
@@ -4221,6 +4222,71 @@ async function closePdfReader() {
   pdfReaderDialog.close();
 }
 document.getElementById("pdf-reader-close").addEventListener("click", closePdfReader);
+
+const pdfReaderMaximize = document.getElementById("pdf-reader-maximize");
+pdfReaderMaximize.addEventListener("click", () => {
+  const on = pdfReaderDialog.classList.toggle("maximized");
+  const label = on ? "Restore" : "Maximize";
+  pdfReaderMaximize.querySelector(".material-symbols-outlined").textContent = on ? "fullscreen_exit" : "fullscreen";
+  pdfReaderMaximize.title = label;
+  pdfReaderMaximize.setAttribute("aria-label", label);
+});
+
+// --- renaming the PDF from the reader's title: the server keeps the
+// extension and points the reading note and every embed at the new name ---
+const pdfReaderName = document.getElementById("pdf-reader-name");
+const pdfReaderNameInput = document.getElementById("pdf-reader-name-input");
+
+function showReaderName(att) {
+  pdfReaderName.textContent = att.filename;
+  pdfReaderName.classList.toggle("editable", canEditReader());
+  pdfReaderName.title = canEditReader() ? "Click to rename" : "";
+  document.getElementById("pdf-reader-newtab").href = attachmentUrl(att);
+}
+
+pdfReaderName.addEventListener("click", () => {
+  if (!canEditReader() || !readerAtt) return;
+  pdfReaderNameInput.value = readerAtt.filename.replace(/\.[^.]+$/, "");
+  pdfReaderName.hidden = true;
+  pdfReaderNameInput.hidden = false;
+  pdfReaderNameInput.focus();
+  pdfReaderNameInput.select();
+});
+
+let renamingPdf = false;
+async function finishPdfRename(save) {
+  if (pdfReaderNameInput.hidden || renamingPdf) return;
+  const att = readerAtt;
+  const stem = pdfReaderNameInput.value.trim();
+  if (save && stem && stem !== att.filename.replace(/\.[^.]+$/, "")) {
+    renamingPdf = true;
+    // pending reference/notes saves still address the old name
+    await Promise.all([flushReaderNote(), flushReference()]);
+    const res = await fetch(`${attachmentsBaseUrl()}/${encodeURIComponent(att.filename)}/filename?folder=${encodeURIComponent(att.folder || "")}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename: stem }),
+    });
+    renamingPdf = false;
+    if (res.ok) {
+      att.filename = (await res.json()).filename;
+      pdfReaderFrame.src = attachmentUrl(att);
+      await loadNoteAttachments();
+      renderCurrentView();
+    } else {
+      showToast((await res.json().catch(() => ({}))).detail || "Could not rename the file.", "error");
+    }
+  }
+  pdfReaderNameInput.hidden = true;
+  pdfReaderName.hidden = false;
+  showReaderName(att);
+}
+
+pdfReaderNameInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); finishPdfRename(true); }
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finishPdfRename(false); }
+});
+pdfReaderNameInput.addEventListener("blur", () => finishPdfRename(true));
 pdfReaderDialog.addEventListener("cancel", (e) => {
   e.preventDefault(); // Esc: save first, then close
   closePdfReader();
@@ -4707,7 +4773,7 @@ async function openSubmoduleFile(repoPath) {
   const url = submoduleFileUrl(repoPath);
   const name = repoPath.split("/").pop();
   if (kind === "pdf") {
-    attachmentViewerBody.innerHTML = `<iframe src="${url}" title="${escapeAttr(name)}"></iframe>`;
+    attachmentViewerBody.innerHTML = `<iframe src="${url}" title="${escapeAttr(name)}" allowfullscreen></iframe>`;
   } else if (kind === "image") {
     attachmentViewerBody.innerHTML = `<img src="${url}" alt="${escapeAttr(name)}" />`;
   } else if (kind === "md") {
