@@ -3197,4 +3197,16 @@ async def kb_events(slug: str, request: Request, user: str = Depends(require_kb_
     return StreamingResponse(_sse_stream(request, f"kb:{slug}"), media_type="text/event-stream")
 
 
-app.mount("/", StaticFiles(directory=config.APP_DIR / "static", html=True), name="static")
+class _RevalidatedStaticFiles(StaticFiles):
+    """No Cache-Control at all lets a browser reuse app.js/style.css on its
+    own guess after a deploy, while index.html comes down fresh — the page
+    then runs new markup against old code. `no-cache` still caches, but
+    checks the ETag first (a 304 when nothing changed)."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/", _RevalidatedStaticFiles(directory=config.APP_DIR / "static", html=True), name="static")
