@@ -219,3 +219,52 @@ def test_rename_carries_the_reading_note_and_embeds_along():
 
         client.post(base, data={"folder": "papers"}, files={"file": ("other.pdf", PAPER)})
         assert client.put(f"{base}/other.pdf/filename?folder=papers", json={"filename": "Vaswani-2017"}).status_code == 409
+
+
+def test_highlights_are_kept_beside_the_pdf_and_exported_into_a_copy():
+    import io
+
+    from pypdf import PdfReader
+
+    client = TestClient(main.app)
+    with client:
+        slug, url = _project_with_pdf(client, name="Highlight lab")
+        base = url.replace("/reading?", "/highlights?")
+        rects = [[72, 700, 300, 724], [72, 676, 200, 700]]
+        assert client.post(base, json={"page": 1, "rects": rects, "color": "purple"}).status_code == 400
+        assert client.post(base, json={"page": 1, "rects": []}).status_code == 400
+        marks = client.post(base, json={"page": 1, "rects": rects, "text": "Attention Is All You Need"}).json()
+        assert len(marks) == 1 and marks[0]["mine"] and marks[0]["color"] == "yellow" and marks[0]["author"] == "lia"
+        hid = marks[0]["id"]
+        one = base.replace("/highlights?", f"/highlights/{hid}?")
+        marks = client.put(one, json={"comment": "The title, worth quoting", "color": "green"}).json()
+        assert marks[0]["comment"] == "The title, worth quoting" and marks[0]["color"] == "green"
+
+        # the PDF itself is untouched; the highlights are a file beside it
+        folder = next(config.project_dir(slug).rglob("papers"))
+        assert (folder / "attention.pdf").read_bytes() == PAPER
+        assert "attention.pdf:" in (folder / ".highlights.yml").read_text()
+
+        # someone else sees it but can't change it
+        client.post(f"/api/projects/{slug}/members", json={"username": "ana", "role": "editor"})
+        ana = TestClient(main.app)
+        with ana:
+            ana.post("/api/login", json={"username": "ana"})
+            assert ana.get(base).json()[0]["mine"] is False
+            assert ana.put(one, json={"comment": "mine now"}).status_code == 403
+            assert ana.delete(one).status_code == 403
+
+        # the export writes it into a copy, as a standard highlight annotation
+        res = client.get(url.replace("/reading?", "/annotated?"))
+        assert res.status_code == 200 and "attention-annotated.pdf" in res.headers["content-disposition"]
+        annots = [a.get_object() for a in PdfReader(io.BytesIO(res.content)).pages[0]["/Annots"]]
+        assert annots[0]["/Subtype"] == "/Highlight"
+        assert annots[0]["/Contents"] == "The title, worth quoting" and annots[0]["/T"] == "lia"
+        assert len(annots[0]["/QuadPoints"]) == 16
+
+        # they follow a rename, and go when the PDF goes
+        attachments = f"/api/projects/{slug}/attachments"
+        client.put(f"{attachments}/attention.pdf/filename?folder=papers", json={"filename": "vaswani"})
+        assert len(client.get(f"{attachments}/vaswani.pdf/highlights?folder=papers").json()) == 1
+        client.delete(f"{attachments}/vaswani.pdf?folder=papers")
+        assert not (folder / ".highlights.yml").exists()

@@ -5,6 +5,7 @@ import logging
 import mimetypes
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -17,12 +18,12 @@ import frontmatter
 import git
 import httpx
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import archeion_mirror, bib, config, events, git_store, index, state_db, storage, submodules, vault
+from . import archeion_mirror, bib, config, events, git_store, highlights, index, state_db, storage, submodules, vault
 from .permissions import check_body_save, check_folder_write, check_header_save
 
 
@@ -1122,6 +1123,9 @@ def _delete_attachment(scope_dir: Path, raw_path: str, filename: str, acting_use
         (folder_dir / filename).unlink()
         del entries[filename]
         config.write_attachments_index(folder_dir, entries)
+        marks = highlights.read(folder_dir)
+        if marks.pop(filename, None) is not None:
+            highlights.write(folder_dir, marks)
         if git_store.commit_all(git_root, f"Delete {filename} from {safe_path or '(root)'}", acting_user):
             _publish_item_changed(scope_dir, None, acting_user)
     return {"folder": safe_path, "filename": filename}
@@ -1161,6 +1165,9 @@ def _rename_attachment(scope_dir: Path, raw_path: str, filename: str, req: Renam
         (folder_dir / filename).rename(folder_dir / new_name)
         entries = {(new_name if k == filename else k): v for k, v in entries.items()}
         config.write_attachments_index(folder_dir, entries)
+        marks = highlights.read(folder_dir)
+        if filename in marks:
+            highlights.write(folder_dir, {(new_name if k == filename else k): v for k, v in marks.items()})
 
         def fix(match: re.Match) -> str:
             if unquote(match.group(2)) == filename and unquote(match.group(4)) == safe_path:
@@ -1341,6 +1348,114 @@ def _set_reference_fields(scope_dir: Path, raw_path: str, filename: str, req: Re
     _write_reading_note(scope_dir, raw_path, filename, acting_user, title=record["title"].strip(),
                         bibtex=bib.format_bibtex(record, exact=True))
     return _reading_view(scope_dir, raw_path, filename)
+
+
+# --- a PDF's highlights: passages marked in the reader, each with an
+# optional comment — see app/highlights.py for where they're kept. Anyone
+# who may write in the folder can highlight; only whoever made a highlight
+# can change or remove it, like an attachment and whoever uploaded it. ---
+
+class HighlightRequest(BaseModel):
+    page: int
+    rects: list[list[float]]
+    text: str = ""
+    comment: str = ""
+    color: str = "yellow"
+
+
+class HighlightUpdate(BaseModel):
+    comment: str | None = None
+    color: str | None = None
+
+
+def _highlights_view(scope_dir: Path, raw_path: str, filename: str, acting_user: str) -> list[dict]:
+    _pdf_path(scope_dir, raw_path, filename)
+    folder_dir = _notes_root(config.resolve_content_dir(scope_dir)) / _sanitize_relpath(raw_path)
+    return [{**mark, "mine": mark.get("author") == acting_user}
+            for mark in highlights.read(folder_dir).get(filename, [])]
+
+
+def _check_highlight_color(color: str | None) -> None:
+    if color is not None and color not in highlights.COLORS:
+        raise HTTPException(400, f"Unknown color: {color}.")
+
+
+def _change_highlights(scope_dir: Path, raw_path: str, filename: str, acting_user: str, change, message: str) -> list[dict]:
+    """Runs change(marks) on the PDF's highlights under the folder's write
+    gate, then saves and commits them."""
+    safe_path = _sanitize_relpath(raw_path)
+    _pdf_path(scope_dir, raw_path, filename)
+    content_dir, git_root = config.resolve_scope(scope_dir)
+    with git_store.LOCK:
+        root = _notes_root(content_dir)
+        _refuse_inside_submodule(root, safe_path)
+        folder_dir = root / safe_path
+        decision = check_folder_write(config.read_folder_config(folder_dir), _role_for_scope(scope_dir, acting_user), acting_user)
+        if not decision.allowed:
+            raise HTTPException(403, decision.reason)
+        entries = highlights.read(folder_dir)
+        marks = entries.get(filename, [])
+        change(marks)
+        entries[filename] = marks
+        highlights.write(folder_dir, entries)
+        git_store.commit_all(git_root, message, acting_user)
+    return _highlights_view(scope_dir, raw_path, filename, acting_user)
+
+
+def _own_highlight(marks: list[dict], highlight_id: str, acting_user: str) -> dict:
+    mark = next((m for m in marks if m.get("id") == highlight_id), None)
+    if mark is None:
+        raise HTTPException(404, "Highlight not found.")
+    if mark.get("author") != acting_user:
+        raise HTTPException(403, "Only whoever made this highlight can change it.")
+    return mark
+
+
+def _add_highlight(scope_dir: Path, raw_path: str, filename: str, req: HighlightRequest, acting_user: str) -> list[dict]:
+    _check_highlight_color(req.color)
+    if req.page < 1 or not 0 < len(req.rects) <= 500 or any(len(r) != 4 for r in req.rects):
+        raise HTTPException(400, "A highlight needs a page and the rectangles it covers.")
+    mark = {
+        "id": secrets.token_hex(4),
+        "page": req.page,
+        "rects": [[round(v, 2) for v in r] for r in req.rects],
+        "text": req.text.strip()[:2000],
+        "comment": req.comment.strip(),
+        "color": req.color,
+        "author": acting_user,
+        "created": datetime.date.today().isoformat(),
+    }
+    return _change_highlights(scope_dir, raw_path, filename, acting_user, lambda marks: marks.append(mark),
+                              f"Highlight page {req.page} of {filename}")
+
+
+def _update_highlight(scope_dir: Path, raw_path: str, filename: str, highlight_id: str, req: HighlightUpdate, acting_user: str) -> list[dict]:
+    _check_highlight_color(req.color)
+
+    def change(marks: list[dict]) -> None:
+        mark = _own_highlight(marks, highlight_id, acting_user)
+        if req.comment is not None:
+            mark["comment"] = req.comment.strip()
+        if req.color is not None:
+            mark["color"] = req.color
+
+    return _change_highlights(scope_dir, raw_path, filename, acting_user, change, f"Comment on a highlight in {filename}")
+
+
+def _delete_highlight(scope_dir: Path, raw_path: str, filename: str, highlight_id: str, acting_user: str) -> list[dict]:
+    def change(marks: list[dict]) -> None:
+        marks.remove(_own_highlight(marks, highlight_id, acting_user))
+
+    return _change_highlights(scope_dir, raw_path, filename, acting_user, change, f"Remove a highlight from {filename}")
+
+
+def _annotated_pdf(scope_dir: Path, raw_path: str, filename: str) -> Response:
+    path = _pdf_path(scope_dir, raw_path, filename)
+    folder_dir = _notes_root(config.resolve_content_dir(scope_dir)) / _sanitize_relpath(raw_path)
+    data = highlights.annotated_pdf(path, highlights.read(folder_dir).get(filename, []))
+    name = f"{path.stem}-annotated.pdf"
+    return Response(data, media_type="application/pdf",
+                    headers={"Content-Disposition": f"attachment; filename=\"{name}\"; filename*=UTF-8''{quote(name)}"})
 
 
 def _list_tags(scope_dir: Path) -> list[str]:
@@ -2798,6 +2913,37 @@ def project_set_reference_fields(slug: str, filename: str, req: ReferenceRequest
     return result
 
 
+@app.get("/api/projects/{slug}/attachments/{filename}/highlights")
+def project_highlights(slug: str, filename: str, folder: str = "", user: str = Depends(require_project_access)):
+    return _highlights_view(config.project_dir(slug), folder, filename, user)
+
+
+@app.post("/api/projects/{slug}/attachments/{filename}/highlights")
+def project_add_highlight(slug: str, filename: str, req: HighlightRequest, folder: str = "", user: str = Depends(require_project_editor)):
+    result = _add_highlight(config.project_dir(slug), folder, filename, req, user)
+    _mirror_project_to_archeion(slug, user, f"Highlight {filename}")
+    return result
+
+
+@app.put("/api/projects/{slug}/attachments/{filename}/highlights/{highlight_id}")
+def project_update_highlight(slug: str, filename: str, highlight_id: str, req: HighlightUpdate, folder: str = "", user: str = Depends(require_project_editor)):
+    result = _update_highlight(config.project_dir(slug), folder, filename, highlight_id, req, user)
+    _mirror_project_to_archeion(slug, user, f"Comment on a highlight in {filename}")
+    return result
+
+
+@app.delete("/api/projects/{slug}/attachments/{filename}/highlights/{highlight_id}")
+def project_delete_highlight(slug: str, filename: str, highlight_id: str, folder: str = "", user: str = Depends(require_project_editor)):
+    result = _delete_highlight(config.project_dir(slug), folder, filename, highlight_id, user)
+    _mirror_project_to_archeion(slug, user, f"Remove a highlight from {filename}")
+    return result
+
+
+@app.get("/api/projects/{slug}/attachments/{filename}/annotated")
+def project_annotated_pdf(slug: str, filename: str, folder: str = "", user: str = Depends(require_project_access)):
+    return _annotated_pdf(config.project_dir(slug), folder, filename)
+
+
 @app.put("/api/projects/{slug}/attachments/{filename}/filename")
 def project_rename_attachment(slug: str, filename: str, req: RenameRequest, folder: str = "", user: str = Depends(require_project_editor)):
     result = _rename_attachment(config.project_dir(slug), folder, filename, req, acting_user=user)
@@ -3107,6 +3253,37 @@ def kb_set_reference_fields(slug: str, filename: str, req: ReferenceRequest, fol
     result = _set_reference_fields(config.kb_dir(slug), folder, filename, req, user)
     _mirror_kb_to_archeion(slug, user, f"Update the reference of {filename}")
     return result
+
+
+@app.get("/api/knowledge-bases/{slug}/attachments/{filename}/highlights")
+def kb_highlights(slug: str, filename: str, folder: str = "", user: str = Depends(require_kb_access)):
+    return _highlights_view(config.kb_dir(slug), folder, filename, user)
+
+
+@app.post("/api/knowledge-bases/{slug}/attachments/{filename}/highlights")
+def kb_add_highlight(slug: str, filename: str, req: HighlightRequest, folder: str = "", user: str = Depends(require_kb_editor)):
+    result = _add_highlight(config.kb_dir(slug), folder, filename, req, user)
+    _mirror_kb_to_archeion(slug, user, f"Highlight {filename}")
+    return result
+
+
+@app.put("/api/knowledge-bases/{slug}/attachments/{filename}/highlights/{highlight_id}")
+def kb_update_highlight(slug: str, filename: str, highlight_id: str, req: HighlightUpdate, folder: str = "", user: str = Depends(require_kb_editor)):
+    result = _update_highlight(config.kb_dir(slug), folder, filename, highlight_id, req, user)
+    _mirror_kb_to_archeion(slug, user, f"Comment on a highlight in {filename}")
+    return result
+
+
+@app.delete("/api/knowledge-bases/{slug}/attachments/{filename}/highlights/{highlight_id}")
+def kb_delete_highlight(slug: str, filename: str, highlight_id: str, folder: str = "", user: str = Depends(require_kb_editor)):
+    result = _delete_highlight(config.kb_dir(slug), folder, filename, highlight_id, user)
+    _mirror_kb_to_archeion(slug, user, f"Remove a highlight from {filename}")
+    return result
+
+
+@app.get("/api/knowledge-bases/{slug}/attachments/{filename}/annotated")
+def kb_annotated_pdf(slug: str, filename: str, folder: str = "", user: str = Depends(require_kb_access)):
+    return _annotated_pdf(config.kb_dir(slug), folder, filename)
 
 
 @app.put("/api/knowledge-bases/{slug}/attachments/{filename}/filename")

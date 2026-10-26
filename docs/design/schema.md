@@ -619,8 +619,9 @@ inside a modal, not a library this app ships.
 
 ### Reading a PDF: reference and reading notes
 
-Opening a PDF attachment opens the **reader**: the PDF on the left (the
-browser's own viewer, in an iframe), and on the right its **reference** and
+Opening a PDF attachment opens the **reader**: the PDF on the left (drawn
+with pdf.js, loaded from the CDN the first time the reader opens, with its
+own find and zoom), and on the right its **reference** and
 its **reading notes** (fichamento). Both live in the PDF's **reading note** —
 an ordinary note in the same folder whose header carries `pdf:` (the
 attachment's file name) and, once set, `bibtex:` (plus `bib_source:`). Its
@@ -670,6 +671,26 @@ same CodeMirror document the **Source** mode shows — so the autosave and the
 merge of concurrent edits are the main editor's. Blocks are found by offset
 in the note's text; a note whose blocks don't add back up to it (marked
 normalized something) is edited in Source.
+
+**Highlights** are made by selecting text in the PDF and picking a color;
+each one can carry a comment. They're kept **beside the PDF, never in it**:
+one `.highlights.yml` per folder (next to `.attachments.yml`, keyed by the
+PDF's file name, `app/highlights.py`), each highlight with its page, the
+rectangles it covers (one per line, in the PDF's own coordinates — points
+from the bottom left, as pdf.js's `convertToPdfPoint` gives them), the
+text, the comment, the color, its author and the date. So the PDF stays the
+file that was uploaded, and each highlight is a readable line in the
+history. Anyone who may write in the folder can highlight; only whoever
+made a highlight can recolor, comment on or remove it (`POST`, `PUT` and
+`DELETE .../attachments/{file}/highlights[/{id}]`). They follow the PDF
+when it's renamed and go when it's deleted.
+
+To **send** them, `GET .../attachments/{file}/annotated` returns a copy of
+the PDF with each highlight written in as a standard `/Highlight`
+annotation — the comment as its text, the author as its author, and its
+own appearance stream — which Acrobat, Preview, Chrome and Zotero show and
+let the reader reply to. The side panel also copies them as markdown
+(a quote with its page, then the comment).
 
 ### Submodule folders
 

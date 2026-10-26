@@ -3619,7 +3619,6 @@ closeOnBackdropClick(attachmentViewerDialog);
 // carries `pdf:` and `bibtex:` — see main.py's _reading_view. ---
 
 const pdfReaderDialog = document.getElementById("pdf-reader-dialog");
-const pdfReaderFrame = document.getElementById("pdf-reader-frame");
 const pdfRefSummary = document.getElementById("pdf-ref-summary");
 const pdfRefState = document.getElementById("pdf-ref-state");
 const pdfRefEdit = document.getElementById("pdf-ref-edit");
@@ -3930,7 +3929,8 @@ async function openPdfReader(att) {
   pdfReaderNameInput.hidden = true;
   pdfReaderName.hidden = false;
   showReaderName(att);
-  pdfReaderFrame.src = attachmentUrl(att);
+  showPdf(att);
+  loadMarks(att);
   pdfRefSummary.innerHTML = '<p class="pdf-ref-empty">Loading…</p>';
   pdfRefSummary.hidden = false;
   pdfRefForm.hidden = pdfRefCopyRow.hidden = pdfRefEdit.hidden = pdfRefFindToggle.hidden = true;
@@ -4238,7 +4238,7 @@ pdfNotesOpen.addEventListener("click", async () => {
 });
 
 async function closePdfReader() {
-  await Promise.all([flushReaderNote(), flushReference()]);
+  await Promise.all([flushReaderNote(), flushReference(), flushMarkComment()]);
   pdfReaderDialog.close();
 }
 document.getElementById("pdf-reader-close").addEventListener("click", closePdfReader);
@@ -4281,7 +4281,7 @@ async function finishPdfRename(save) {
   if (save && stem && stem !== att.filename.replace(/\.[^.]+$/, "")) {
     renamingPdf = true;
     // pending reference/notes saves still address the old name
-    await Promise.all([flushReaderNote(), flushReference()]);
+    await Promise.all([flushReaderNote(), flushReference(), flushMarkComment()]);
     const res = await fetch(`${attachmentsBaseUrl()}/${encodeURIComponent(att.filename)}/filename?folder=${encodeURIComponent(att.folder || "")}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -4290,7 +4290,8 @@ async function finishPdfRename(save) {
     renamingPdf = false;
     if (res.ok) {
       att.filename = (await res.json()).filename;
-      pdfReaderFrame.src = attachmentUrl(att);
+      showPdf(att, pdfView?.viewer.currentPageNumber || 1); // pdf.js fetches by the old name otherwise
+      renderMarksList();
       await loadNoteAttachments();
       renderCurrentView();
     } else {
@@ -4308,13 +4309,505 @@ pdfReaderNameInput.addEventListener("keydown", (e) => {
 });
 pdfReaderNameInput.addEventListener("blur", () => finishPdfRename(true));
 pdfReaderDialog.addEventListener("cancel", (e) => {
-  e.preventDefault(); // Esc: save first, then close
-  closePdfReader();
+  e.preventDefault(); // Esc: close the highlight's popover, or save first, then close
+  if (!pdfMarkPopover.hidden) hideMarkPopover();
+  else closePdfReader();
 });
 pdfReaderDialog.addEventListener("close", () => {
-  pdfReaderFrame.src = "about:blank"; // stop holding the PDF in memory
+  closePdfDoc(); // stop holding the PDF in memory
+  readerMarks = [];
   readerNote = null;
   readerBlock = null;
+});
+
+// --- the PDF itself, drawn by pdf.js (loaded the first time the reader
+// opens) with the highlights over it. A highlight is kept beside the PDF,
+// never in it — see app/highlights.py; the download button writes them
+// into a copy, to send. ---
+
+const PDFJS_BASE = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38";
+const MARK_COLORS = ["yellow", "green", "blue", "pink"];
+const MARKS_OPEN_KEY = "praxis_pdf_marks_open";
+const pdfViewerContainer = document.getElementById("pdf-viewer-container");
+const pdfViewerEl = document.getElementById("pdf-viewer");
+const pdfViewStatus = document.getElementById("pdf-view-status");
+const pdfPageLabel = document.getElementById("pdf-page-label");
+const pdfFindInput = document.getElementById("pdf-find-input");
+const pdfFindCount = document.getElementById("pdf-find-count");
+const pdfMarkPopover = document.getElementById("pdf-mark-popover");
+const pdfMarkColors = document.getElementById("pdf-mark-colors");
+const pdfMarkComment = document.getElementById("pdf-mark-comment");
+const pdfMarkDelete = document.getElementById("pdf-mark-delete");
+const pdfMarkText = document.getElementById("pdf-mark-text");
+const pdfMarkMeta = document.getElementById("pdf-mark-meta");
+const pdfMarksToggle = document.getElementById("pdf-marks-toggle");
+const pdfMarksCount = document.getElementById("pdf-marks-count");
+const pdfMarksCopy = document.getElementById("pdf-marks-copy");
+const pdfMarksExport = document.getElementById("pdf-marks-export");
+const pdfMarksEmpty = document.getElementById("pdf-marks-empty");
+const pdfMarksList = document.getElementById("pdf-marks-list");
+
+let pdfjs = null; // the promise of { lib, viewer }, once loading started
+let pdfView = null; // { viewer, eventBus, linkService } — one viewer, reused for every PDF
+let pdfDoc = null;
+let pdfLoadSeq = 0; // a newer PDF opened while one was loading wins
+let pdfStartPage = 1;
+let readerMarks = []; // the open PDF's highlights
+let markEditing = null; // the popover's subject: { mark } for a highlight, { parts } for a selection
+let markColor = "yellow"; // the last color picked
+let markPending = null; // { att, mark, comment } — typed but not saved yet
+let markSaveTimer = null;
+
+function loadPdfjs() {
+  if (!pdfjs) {
+    const css = document.createElement("link");
+    css.rel = "stylesheet";
+    css.href = `${PDFJS_BASE}/web/pdf_viewer.css`;
+    document.head.appendChild(css);
+    pdfjs = (async () => {
+      const lib = await import(`${PDFJS_BASE}/build/pdf.min.mjs`);
+      lib.GlobalWorkerOptions.workerSrc = `${PDFJS_BASE}/build/pdf.worker.min.mjs`;
+      globalThis.pdfjsLib = lib; // pdf_viewer.mjs looks for it there
+      return { lib, viewer: await import(`${PDFJS_BASE}/web/pdf_viewer.mjs`) };
+    })();
+    pdfjs.catch(() => { pdfjs = null; css.remove(); }); // try again next time
+  }
+  return pdfjs;
+}
+
+async function ensurePdfViewer() {
+  const { viewer: V } = await loadPdfjs();
+  if (pdfView) return pdfView;
+  const eventBus = new V.EventBus();
+  const linkService = new V.PDFLinkService({ eventBus });
+  const findController = new V.PDFFindController({ eventBus, linkService });
+  const viewer = new V.PDFViewer({ container: pdfViewerContainer, viewer: pdfViewerEl, eventBus, linkService, findController });
+  linkService.setViewer(viewer);
+  eventBus.on("pagesinit", () => {
+    viewer.currentScaleValue = "page-width";
+    if (pdfStartPage > 1) viewer.currentPageNumber = pdfStartPage;
+  });
+  eventBus.on("pagechanging", ({ pageNumber }) => showPageLabel(pageNumber));
+  eventBus.on("pagerendered", ({ source }) => drawMarks(source));
+  eventBus.on("scalechanging", hideMarkPopover);
+  eventBus.on("updatefindmatchescount", ({ matchesCount }) => showFindCount(matchesCount));
+  eventBus.on("updatefindcontrolstate", ({ matchesCount }) => showFindCount(matchesCount));
+  // keep fitting the width as the reader is maximized or the window resized
+  new ResizeObserver(() => {
+    if (pdfDoc && viewer.currentScaleValue === "page-width") viewer.currentScaleValue = "page-width";
+  }).observe(pdfViewerContainer);
+  pdfView = { viewer, eventBus, linkService };
+  return pdfView;
+}
+
+async function showPdf(att, page = 1) {
+  const seq = ++pdfLoadSeq;
+  closePdfDoc();
+  pdfStartPage = page;
+  pdfViewStatus.hidden = true;
+  try {
+    const { lib } = await loadPdfjs();
+    const view = await ensurePdfViewer();
+    const doc = await lib.getDocument({ url: attachmentUrl(att) }).promise;
+    if (seq !== pdfLoadSeq) {
+      doc.destroy();
+      return;
+    }
+    pdfDoc = doc;
+    view.viewer.setDocument(doc);
+    view.linkService.setDocument(doc);
+    showPageLabel(page);
+  } catch {
+    if (seq !== pdfLoadSeq) return;
+    pdfViewStatus.innerHTML = `Could not show this PDF here — <a href="${escapeAttr(attachmentUrl(att))}" target="_blank" rel="noopener">open it in a new tab</a>.`;
+    pdfViewStatus.hidden = false;
+  }
+}
+
+function closePdfDoc() {
+  hideMarkPopover();
+  if (pdfView) {
+    pdfView.viewer.setDocument(null);
+    pdfView.linkService.setDocument(null);
+  }
+  if (pdfDoc) pdfDoc.destroy();
+  pdfDoc = null;
+  pdfPageLabel.textContent = pdfFindCount.textContent = "";
+}
+
+function showPageLabel(page) {
+  pdfPageLabel.textContent = pdfDoc ? `${page} / ${pdfDoc.numPages}` : "";
+}
+
+document.getElementById("pdf-zoom-out").addEventListener("click", () => pdfView?.viewer.decreaseScale());
+document.getElementById("pdf-zoom-in").addEventListener("click", () => pdfView?.viewer.increaseScale());
+document.getElementById("pdf-zoom-fit").addEventListener("click", () => {
+  if (pdfView) pdfView.viewer.currentScaleValue = "page-width";
+});
+
+// --- finding text: pdf.js's own find, highlighting every match ---
+
+function runFind(again, previous = false) {
+  pdfView?.eventBus.dispatch("find", {
+    source: pdfFindInput, type: again ? "again" : "", query: pdfFindInput.value,
+    caseSensitive: false, entireWord: false, highlightAll: true, findPrevious: previous, matchDiacritics: false,
+  });
+}
+
+function showFindCount(count) {
+  if (!count || !pdfFindInput.value) pdfFindCount.textContent = "";
+  else pdfFindCount.textContent = count.total ? `${count.current} / ${count.total}` : "No match";
+}
+
+pdfFindInput.addEventListener("input", () => runFind(false));
+pdfFindInput.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  runFind(true, e.shiftKey);
+});
+document.getElementById("pdf-find").addEventListener("submit", (e) => e.preventDefault());
+pdfReaderDialog.addEventListener("keydown", (e) => {
+  // Ctrl+F finds in the PDF, unless typing in the side panel
+  if ((e.ctrlKey || e.metaKey) && e.key === "f" && !e.target.closest("#pdf-reader-side")) {
+    e.preventDefault();
+    pdfFindInput.focus();
+    pdfFindInput.select();
+  }
+});
+
+// --- highlights: drawn over each page, in the PDF's own coordinates
+// scaled to the page's size, so they follow every zoom ---
+
+function marksUrl(att, suffix = "") {
+  return `${attachmentsBaseUrl()}/${encodeURIComponent(att.filename)}/highlights${suffix}?folder=${encodeURIComponent(att.folder || "")}`;
+}
+
+async function loadMarks(att) {
+  readerMarks = [];
+  renderMarks();
+  const res = await fetch(marksUrl(att));
+  if (res.ok && att === readerAtt) {
+    readerMarks = await res.json();
+    renderMarks();
+  }
+}
+
+function renderMarks() {
+  if (pdfView && pdfDoc) {
+    for (let i = 0; i < pdfView.viewer.pagesCount; i++) drawMarks(pdfView.viewer.getPageView(i));
+  }
+  renderMarksList();
+}
+
+function drawMarks(pageView) {
+  if (!pageView?.div) return;
+  pageView.div.querySelector(".pdf-mark-layer")?.remove();
+  const marks = readerMarks.filter((m) => m.page === pageView.id);
+  if (!marks.length) return;
+  const { width, height } = pageView.viewport;
+  const layer = document.createElement("div");
+  layer.className = "pdf-mark-layer";
+  for (const mark of marks) {
+    for (const rect of mark.rects) {
+      const [x1, y1, x2, y2] = pageView.viewport.convertToViewportRectangle(rect);
+      const box = document.createElement("div");
+      box.className = `pdf-mark mark-${mark.color}`;
+      box.classList.toggle("active", markEditing?.mark?.id === mark.id);
+      box.dataset.id = mark.id;
+      box.style.left = `${(Math.min(x1, x2) / width) * 100}%`;
+      box.style.top = `${(Math.min(y1, y2) / height) * 100}%`;
+      box.style.width = `${(Math.abs(x2 - x1) / width) * 100}%`;
+      box.style.height = `${(Math.abs(y2 - y1) / height) * 100}%`;
+      layer.appendChild(box);
+    }
+  }
+  // under the text layer, so selecting text over a highlight still works
+  const canvas = pageView.div.querySelector(".canvasWrapper");
+  if (canvas) canvas.after(layer);
+  else pageView.div.prepend(layer);
+}
+
+// where a client-space point falls on a page, in the PDF's coordinates
+function pdfPoint(pageView, clientX, clientY) {
+  const box = pageView.div.getBoundingClientRect();
+  return pageView.viewport.convertToPdfPoint(clientX - box.left - pageView.div.clientLeft, clientY - box.top - pageView.div.clientTop);
+}
+
+// the selection, page by page: the rectangles it covers, one per line, and its text
+function selectionParts(range) {
+  const parts = [];
+  for (const pageDiv of pdfViewerEl.querySelectorAll(".page")) {
+    const textLayer = pageDiv.querySelector(".textLayer");
+    if (!textLayer || !range.intersectsNode(textLayer)) continue;
+    const pageView = pdfView.viewer.getPageView(Number(pageDiv.dataset.pageNumber) - 1);
+    const rects = [];
+    let text = "";
+    let last = null; // the previous piece's last client rect, to tell where words and lines break
+    const walker = document.createTreeWalker(textLayer, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!range.intersectsNode(node)) continue;
+      const piece = document.createRange();
+      piece.selectNodeContents(node);
+      if (range.comparePoint(node, 0) < 0) piece.setStart(range.startContainer, range.startOffset);
+      if (range.comparePoint(node, node.length) > 0) piece.setEnd(range.endContainer, range.endOffset);
+      const pieceRects = [...piece.getClientRects()].filter((r) => r.width > 0.5 && r.height > 0.5);
+      const pieceText = piece.toString();
+      if (!pieceRects.length || !pieceText.trim()) continue;
+      const first = pieceRects[0];
+      if (last && text && !/\s$/.test(text)) {
+        const newLine = first.top > last.top + last.height / 2;
+        const gap = first.left - last.right > last.height * 0.15;
+        if ((newLine && !text.endsWith("-")) || (!newLine && gap)) text += " ";
+      }
+      text += pieceText;
+      last = pieceRects[pieceRects.length - 1];
+      for (const r of pieceRects) {
+        const [ax, ay] = pdfPoint(pageView, r.left, r.top);
+        const [bx, by] = pdfPoint(pageView, r.right, r.bottom);
+        rects.push([Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by)]);
+      }
+    }
+    if (rects.length) parts.push({ page: pageView.id, rects: mergeLines(rects), text: text.replace(/\s+/g, " ").trim() });
+  }
+  return parts;
+}
+
+// pdf.js splits a line into many spans; join the ones on the same line
+function mergeLines(rects) {
+  const lines = [];
+  for (const r of rects.sort((a, b) => b[3] - a[3] || a[0] - b[0])) {
+    const h = r[3] - r[1];
+    const line = lines.find((l) => {
+      const overlap = Math.min(l[3], r[3]) - Math.max(l[1], r[1]);
+      return overlap > 0.5 * Math.min(h, l[3] - l[1]) && r[0] - l[2] < h && l[0] - r[2] < h;
+    });
+    if (line) {
+      line[0] = Math.min(line[0], r[0]);
+      line[1] = Math.min(line[1], r[1]);
+      line[2] = Math.max(line[2], r[2]);
+      line[3] = Math.max(line[3], r[3]);
+    } else {
+      lines.push([...r]);
+    }
+  }
+  return lines.map((l) => l.map((v) => Math.round(v * 100) / 100));
+}
+
+pdfViewerEl.addEventListener("mouseup", () => setTimeout(offerHighlight)); // once the selection settles
+
+function offerHighlight() {
+  if (!canEditReader() || !pdfDoc) return;
+  const sel = getSelection();
+  if (sel.isCollapsed || !sel.rangeCount) return;
+  const range = sel.getRangeAt(0);
+  if (!pdfViewerEl.contains(range.commonAncestorContainer)) return;
+  const parts = selectionParts(range);
+  if (parts.length) openMarkPopover(null, parts);
+}
+
+// a click (not a drag) on a highlight opens it
+pdfViewerEl.addEventListener("click", (e) => {
+  if (!getSelection().isCollapsed || e.target.closest("a, .annotationLayer section")) return;
+  const pageDiv = e.target.closest(".page");
+  if (!pageDiv || !pdfView) return;
+  const pageView = pdfView.viewer.getPageView(Number(pageDiv.dataset.pageNumber) - 1);
+  const [x, y] = pdfPoint(pageView, e.clientX, e.clientY);
+  const hit = [...readerMarks].reverse().find((m) =>
+    m.page === pageView.id && m.rects.some((r) => x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]));
+  if (hit) openMarkPopover(hit);
+});
+
+// --- the popover under a selection (pick a color to highlight it) or
+// under a highlight (its color, comment and who made it) ---
+
+function openMarkPopover(mark, parts = null) {
+  hideMarkPopover();
+  markEditing = mark ? { mark } : { parts };
+  const editable = mark ? mark.mine : canEditReader();
+  pdfMarkColors.innerHTML = MARK_COLORS.map((c) => {
+    const label = c[0].toUpperCase() + c.slice(1);
+    return `<button type="button" class="pdf-mark-dot mark-${c}${mark?.color === c ? " active" : ""}" data-color="${c}" title="${label}" aria-label="${label}"></button>`;
+  }).join("");
+  pdfMarkColors.hidden = !editable;
+  pdfMarkComment.hidden = !!mark;
+  pdfMarkDelete.hidden = !mark?.mine;
+  pdfMarkText.hidden = !mark || (!mark.mine && !mark.comment);
+  pdfMarkText.readOnly = !mark?.mine;
+  pdfMarkText.value = mark?.comment || "";
+  pdfMarkMeta.hidden = !mark;
+  pdfMarkMeta.textContent = mark ? `${mark.author} · ${mark.created}` : "";
+  for (const box of pdfViewerEl.querySelectorAll(".pdf-mark")) box.classList.toggle("active", box.dataset.id === mark?.id);
+  pdfMarkPopover.hidden = false;
+  placeMarkPopover(mark || parts[parts.length - 1]);
+}
+
+// just under the lowest line, inside the scrolling area so it scrolls along
+function placeMarkPopover({ page, rects }) {
+  const pageView = pdfView.viewer.getPageView(page - 1);
+  const lowest = rects.reduce((a, b) => (b[1] < a[1] ? b : a));
+  const [x1, y1, x2, y2] = pageView.viewport.convertToViewportRectangle(lowest);
+  const pageBox = pageView.div.getBoundingClientRect();
+  const area = pdfViewerContainer.getBoundingClientRect();
+  const left = pageBox.left - area.left + pdfViewerContainer.scrollLeft + pageView.div.clientLeft + Math.min(x1, x2);
+  const top = pageBox.top - area.top + pdfViewerContainer.scrollTop + pageView.div.clientTop + Math.max(y1, y2) + 6;
+  const maxLeft = pdfViewerContainer.scrollLeft + pdfViewerContainer.clientWidth - pdfMarkPopover.offsetWidth - 8;
+  pdfMarkPopover.style.left = `${Math.max(8, Math.min(left, maxLeft))}px`;
+  pdfMarkPopover.style.top = `${top}px`;
+}
+
+function hideMarkPopover() {
+  if (pdfMarkPopover.hidden) return;
+  flushMarkComment();
+  pdfMarkPopover.hidden = true;
+  markEditing = null;
+  for (const box of pdfViewerEl.querySelectorAll(".pdf-mark.active")) box.classList.remove("active");
+}
+
+// clicking anywhere else closes it
+pdfReaderDialog.addEventListener("mousedown", (e) => {
+  if (!pdfMarkPopover.hidden && !pdfMarkPopover.contains(e.target)) hideMarkPopover();
+});
+
+async function createMarks(color, comment) {
+  const { parts } = markEditing;
+  const att = readerAtt;
+  hideMarkPopover();
+  getSelection().removeAllRanges();
+  let first = null;
+  for (const part of parts) {
+    const res = await fetch(marksUrl(att), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...part, color }),
+    });
+    if (!res.ok) {
+      showToast((await res.json().catch(() => ({}))).detail || "Could not save the highlight.", "error");
+      break;
+    }
+    const marks = await res.json();
+    if (att !== readerAtt) return;
+    readerMarks = marks;
+    first = first || marks[marks.length - 1];
+  }
+  renderMarks();
+  if (!first) return;
+  openMarkPopover(first);
+  if (comment) pdfMarkText.focus();
+}
+
+async function saveMark(att, mark, change) {
+  const res = await fetch(marksUrl(att, `/${encodeURIComponent(mark.id)}`), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(change),
+  });
+  if (!res.ok) {
+    showToast((await res.json().catch(() => ({}))).detail || "Could not save the highlight.", "error");
+    return;
+  }
+  const marks = await res.json();
+  if (att !== readerAtt) return;
+  readerMarks = marks;
+  if (markEditing?.mark?.id === mark.id) markEditing.mark = marks.find((m) => m.id === mark.id) || markEditing.mark;
+  renderMarks();
+}
+
+function flushMarkComment() {
+  clearTimeout(markSaveTimer);
+  markSaveTimer = null;
+  const pending = markPending;
+  markPending = null;
+  return pending ? saveMark(pending.att, pending.mark, { comment: pending.comment }) : Promise.resolve();
+}
+
+pdfMarkColors.addEventListener("click", (e) => {
+  const color = e.target.closest("[data-color]")?.dataset.color;
+  if (!color || !markEditing) return;
+  markColor = color;
+  if (!markEditing.mark) {
+    createMarks(color, false);
+    return;
+  }
+  for (const dot of pdfMarkColors.children) dot.classList.toggle("active", dot.dataset.color === color);
+  saveMark(readerAtt, markEditing.mark, { color });
+});
+pdfMarkComment.addEventListener("click", () => createMarks(markColor, true));
+pdfMarkText.addEventListener("input", () => {
+  if (!markEditing?.mark) return;
+  markPending = { att: readerAtt, mark: markEditing.mark, comment: pdfMarkText.value };
+  clearTimeout(markSaveTimer);
+  markSaveTimer = setTimeout(flushMarkComment, AUTOSAVE_DELAY);
+});
+pdfMarkDelete.addEventListener("click", async () => {
+  const mark = markEditing?.mark;
+  if (!mark) return;
+  const att = readerAtt;
+  markPending = null;
+  hideMarkPopover();
+  const res = await fetch(marksUrl(att, `/${encodeURIComponent(mark.id)}`), { method: "DELETE" });
+  if (!res.ok) {
+    showToast((await res.json().catch(() => ({}))).detail || "Could not remove the highlight.", "error");
+    return;
+  }
+  const marks = await res.json();
+  if (att !== readerAtt) return;
+  readerMarks = marks;
+  renderMarks();
+});
+
+// --- the side panel's list: every highlight in reading order, to jump
+// to; copied as markdown or downloaded inside a copy of the PDF ---
+
+function marksInOrder() {
+  return [...readerMarks].sort((a, b) => a.page - b.page || Math.max(...b.rects.map((r) => r[3])) - Math.max(...a.rects.map((r) => r[3])));
+}
+
+function marksOpen() {
+  try { return localStorage.getItem(MARKS_OPEN_KEY) === "1"; } catch (e) { return false; }
+}
+
+function renderMarksList() {
+  const marks = marksInOrder();
+  const open = marksOpen();
+  pdfMarksToggle.setAttribute("aria-expanded", String(open));
+  pdfMarksCount.textContent = marks.length ? `· ${marks.length}` : "";
+  pdfMarksEmpty.textContent = canEditReader() ? "Select text in the PDF to highlight it." : "No highlights yet.";
+  pdfMarksEmpty.hidden = marks.length > 0;
+  pdfMarksCopy.hidden = pdfMarksExport.hidden = !marks.length;
+  if (readerAtt) pdfMarksExport.href = `${attachmentsBaseUrl()}/${encodeURIComponent(readerAtt.filename)}/annotated?folder=${encodeURIComponent(readerAtt.folder || "")}`;
+  pdfMarksList.hidden = !open || !marks.length;
+  pdfMarksList.innerHTML = marks.map((m) =>
+    `<li><button type="button" class="pdf-mark-item mark-${m.color}" data-id="${escapeAttr(m.id)}">` +
+    `<span class="pdf-mark-page">p. ${m.page}</span><span class="pdf-mark-quote">${escapeAttr(m.text || "…")}</span>` +
+    (m.comment ? `<span class="pdf-mark-note">${escapeAttr(m.comment)}</span>` : "") +
+    `</button></li>`).join("");
+}
+
+pdfMarksToggle.addEventListener("click", () => {
+  try { localStorage.setItem(MARKS_OPEN_KEY, marksOpen() ? "0" : "1"); } catch (e) { /* stays as it is */ }
+  renderMarksList();
+});
+
+pdfMarksList.addEventListener("click", (e) => {
+  const id = e.target.closest("[data-id]")?.dataset.id;
+  const mark = readerMarks.find((m) => m.id === id);
+  if (!mark || !pdfDoc) return;
+  const top = Math.max(...mark.rects.map((r) => r[3]));
+  pdfView.viewer.scrollPageIntoView({ pageNumber: mark.page, destArray: [null, { name: "XYZ" }, null, top + 60, null] });
+  openMarkPopover(mark);
+});
+
+pdfMarksCopy.addEventListener("click", () => {
+  const md = marksInOrder().map((m) => `> ${m.text} (p. ${m.page})` + (m.comment ? `\n\n${m.comment}` : "")).join("\n\n");
+  copyText(md, "Highlights");
+});
+
+pdfMarksExport.addEventListener("click", async (e) => {
+  // a comment still being typed goes into the copy too
+  if (!markPending) return;
+  e.preventDefault();
+  await flushMarkComment();
+  window.location.href = pdfMarksExport.href;
 });
 
 async function deleteAttachment(att, e) {

@@ -523,7 +523,34 @@
       <button type="button" id="pdf-reader-close" class="btn-icon" aria-label="Close"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
     </div>
     <div id="pdf-reader-body">
-      <iframe id="pdf-reader-frame" title="PDF" allowfullscreen></iframe>
+      <div id="pdf-view">
+        <div id="pdf-toolbar">
+          <span id="pdf-page-label" class="muted"></span>
+          <span class="spacer"></span>
+          <form id="pdf-find">
+            <span class="material-symbols-outlined" aria-hidden="true">search</span>
+            <input type="search" id="pdf-find-input" autocomplete="off" placeholder="Find in the PDF" aria-label="Find in the PDF" />
+            <span id="pdf-find-count" class="muted"></span>
+          </form>
+          <button type="button" id="pdf-zoom-out" class="btn-icon" title="Zoom out" aria-label="Zoom out"><span class="material-symbols-outlined" aria-hidden="true">zoom_out</span></button>
+          <button type="button" id="pdf-zoom-fit" class="btn-icon" title="Fit the width" aria-label="Fit the width"><span class="material-symbols-outlined" aria-hidden="true">fit_width</span></button>
+          <button type="button" id="pdf-zoom-in" class="btn-icon" title="Zoom in" aria-label="Zoom in"><span class="material-symbols-outlined" aria-hidden="true">zoom_in</span></button>
+        </div>
+        <div id="pdf-viewer-container">
+          <div id="pdf-viewer" class="pdfViewer"></div>
+          <div id="pdf-mark-popover" hidden>
+            <div class="pdf-mark-row">
+              <span id="pdf-mark-colors" role="group" aria-label="Highlight color"></span>
+              <span class="spacer"></span>
+              <button type="button" id="pdf-mark-comment" class="btn-icon" title="Highlight and comment" aria-label="Highlight and comment"><span class="material-symbols-outlined" aria-hidden="true">add_comment</span></button>
+              <button type="button" id="pdf-mark-delete" class="btn-icon" title="Remove the highlight" aria-label="Remove the highlight"><span class="material-symbols-outlined" aria-hidden="true">delete</span></button>
+            </div>
+            <textarea id="pdf-mark-text" rows="3" placeholder="Add a comment…" aria-label="Comment"></textarea>
+            <span id="pdf-mark-meta" class="muted"></span>
+          </div>
+        </div>
+        <p id="pdf-view-status" class="muted" hidden></p>
+      </div>
       <aside id="pdf-reader-side">
         <section class="pdf-side-section">
           <div class="pdf-notes-head">
@@ -570,6 +597,15 @@
             <button type="submit" id="pdf-ref-find" class="btn-tonal"><span class="material-symbols-outlined icon-inline" aria-hidden="true">travel_explore</span> Find reference</button>
           </form>
           <p id="pdf-ref-status" class="muted"></p>
+        </section>
+        <section class="pdf-side-section" id="pdf-marks-section">
+          <div class="pdf-notes-head">
+            <button type="button" id="pdf-marks-toggle" class="pdf-side-title" aria-expanded="false" aria-controls="pdf-marks-list">Highlights <span id="pdf-marks-count"></span><span class="material-symbols-outlined" aria-hidden="true">expand_more</span></button>
+            <button type="button" id="pdf-marks-copy" class="btn-icon" title="Copy the highlights as markdown" aria-label="Copy the highlights as markdown"><span class="material-symbols-outlined" aria-hidden="true">content_copy</span></button>
+            <a id="pdf-marks-export" class="btn-icon" title="Download the PDF with the highlights, to send" aria-label="Download the PDF with the highlights"><span class="material-symbols-outlined" aria-hidden="true">download</span></a>
+          </div>
+          <p id="pdf-marks-empty" class="muted">Select text in the PDF to highlight it.</p>
+          <ol id="pdf-marks-list" hidden></ol>
         </section>
         <section class="pdf-side-section pdf-notes-section">
           <div class="pdf-notes-head">
