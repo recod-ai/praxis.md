@@ -413,9 +413,11 @@ Two modes, picked with `PRAXIS_AUTH_MODE` (`app/main.py`):
   email's local part), same as archeion/stoa already do in `agorae`'s
   deployment. That account starts in zero projects/note bases — being
   authenticated is not, by itself, membership in anything; adding someone
-  as a member ahead of time (with an `email` alongside their `username`)
-  is what lands them inside a specific project/note base on first login
-  instead of starting with none. Login only ever *authenticates* an
+  as a member ahead of time (picked from metroon's directory, which sends
+  their `email`) creates that account right away, named from metroon, and
+  lands them inside that project/note base on first login instead of
+  starting with none. An email only ever finds or creates the account it
+  belongs to; adding a member never rewrites an existing account's email. Login only ever *authenticates* an
   identity; membership (`members:` in `project.yml`/`kb.yml`) is still the
   only thing that grants access to anything, exactly as in `dev` mode.
   `/api/login` itself is disabled (404) in this mode, so the dev path
@@ -437,7 +439,10 @@ client-side (capped at 2MB in the upload form) rather than a
 separately-stored image file, so there's no upload directory to manage;
 still just a file, still rebuildable/inspectable like everything else. A
 user with no profile file just shows their bare username and an initials
-avatar, same as before this existed.
+avatar, same as before this existed — except that, signed in, a profile
+with no name or photo shows the ones the person set in metroon
+(`main._people`, from metroon's directory, cached for a minute), and
+signing in through metroon copies them into an empty profile.
 
 ## Editor
 

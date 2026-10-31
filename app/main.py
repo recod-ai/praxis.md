@@ -9,6 +9,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -84,9 +85,11 @@ class LoginRequest(BaseModel):
 
 
 class MemberRequest(BaseModel):
-    username: str
+    # who: an existing username, or an email for someone who hasn't signed
+    # in yet (see _member_username). Changing a member's role sends the username.
+    username: str | None = None
     role: str = config.DEFAULT_ROLE
-    email: str | None = None  # optional: links `username` for OIDC login (see config.link_user_email)
+    email: str | None = None
 
 
 class TransferOwnerRequest(BaseModel):
@@ -1913,11 +1916,15 @@ if AUTH_MODE == "oidc":
 
 
 @app.get("/api/users")
-def list_users():
+def list_users(request: Request):
     # email deliberately excluded — this endpoint is unauthenticated (powers
     # the login picker before anyone's signed in), and email is only ever
     # meant to be readable by the account it belongs to and admins managing
-    # membership, not broadcast to anyone who can reach the site.
+    # membership, not broadcast to anyone who can reach the site. Signed in,
+    # a missing name or photo is filled in from metroon (see _people).
+    if request.session.get("user"):
+        return [{"username": p["username"], "full_name": p["name"], "photo": p["photo"]}
+                for p in _people() if p["username"]]
     result = []
     for u in config.list_known_users():
         profile = {k: v for k, v in config.get_user_profile(u).items() if k != "email"}
@@ -1925,34 +1932,79 @@ def list_users():
     return result
 
 
-@app.get("/api/directory")
-def directory(user: str = Depends(get_current_user)):
-    """Everyone allowed through metroon (name + email) — powers the
-    autocomplete on "Add member" (see static/app.js) so an admin can pick
-    someone instead of typing their email from memory. Being allowed
-    through metroon is already what grants login access here (see
-    oidc_callback/config.provision_user_from_email), so this is just
-    surfacing the same list metroon already gates everything else by.
-    Empty, not an error, if metroon isn't configured to answer it (e.g. in
-    dev mode, or if PRAXIS_METROON_URL/PRAXIS_INTERNAL_SYNC_SECRET are unset)."""
+DIRECTORY_TTL = 60  # seconds
+_directory_cache: dict = {"at": 0.0, "people": []}
+
+
+def _metroon_directory() -> list[dict]:
+    """Everyone allowed through metroon, as [{email, name, picture}] — the
+    names and photos people set there, which praxis only otherwise learns
+    when someone saves their metroon profile (profile-sync). Cached for a
+    minute; when metroon can't be reached, the last good answer is kept
+    (empty if there never was one). Empty, not an error, if metroon isn't
+    configured (dev mode, or PRAXIS_METROON_URL/PRAXIS_INTERNAL_SYNC_SECRET
+    unset)."""
     metroon_url = os.environ.get("PRAXIS_METROON_URL", "")
     secret = os.environ.get("PRAXIS_INTERNAL_SYNC_SECRET", "")
     if not metroon_url or not secret:
         return []
+    now = time.monotonic()
+    if _directory_cache["people"] and now - _directory_cache["at"] < DIRECTORY_TTL:
+        return _directory_cache["people"]
     try:
-        res = httpx.get(
-            f"{metroon_url}/internal/directory",
-            headers={"X-Internal-Secret": secret},
-            timeout=5,
-        )
+        res = httpx.get(f"{metroon_url}/internal/directory", headers={"X-Internal-Secret": secret}, timeout=5)
         res.raise_for_status()
-        return res.json()
+        people = res.json()
+        if not isinstance(people, list):
+            raise ValueError("expected a list")
+        _directory_cache.update(at=now, people=people)
     except (httpx.HTTPError, ValueError) as exc:
-        # still an empty list for the UI (it falls back to typing an email),
-        # but no longer silent — this is the one line that says why the
-        # "add member" suggestions are empty
         logging.getLogger("praxis").warning("GET %s/internal/directory failed: %r", metroon_url, exc)
-        return []
+    return _directory_cache["people"]
+
+
+def _people() -> list[dict]:
+    """Everyone praxis can show or add, merged by email: each known account
+    ({username, name, photo, email}), with a missing name or photo taken
+    from metroon, then everyone metroon allows who has no account here yet
+    (username None — they get one when added as a member or on first login)."""
+    people = []
+    by_email = {}
+    for username in config.list_known_users():
+        profile = config.get_user_profile(username)
+        email = (profile.get("email") or "").strip().lower() or None
+        person = {"username": username, "name": profile.get("full_name") or None,
+                  "photo": profile.get("photo") or None, "email": email}
+        people.append(person)
+        if email:
+            by_email.setdefault(email, person)
+    for entry in _metroon_directory():
+        email = (entry.get("email") or "").strip().lower()
+        if not email:
+            continue
+        person = by_email.get(email)
+        if person:
+            person["name"] = person["name"] or entry.get("name") or None
+            person["photo"] = person["photo"] or entry.get("picture") or None
+        else:
+            by_email[email] = {"username": None, "name": entry.get("name") or None,
+                               "photo": entry.get("picture") or None, "email": email}
+            people.append(by_email[email])
+    return people
+
+
+@app.get("/api/people")
+def people(user: str = Depends(get_current_user)):
+    """The add-member picker's list (see _people) — emails included, the
+    same ones GET /api/directory already shows any signed-in user."""
+    return _people()
+
+
+@app.get("/api/directory")
+def directory(user: str = Depends(get_current_user)):
+    """Everyone allowed through metroon (name + email + photo) — kept for
+    older clients; the add-member picker now uses GET /api/people."""
+    return _metroon_directory()
 
 
 @app.get("/api/auth/config")
@@ -1996,6 +2048,16 @@ async def oidc_login(request: Request):
     return await oauth.oidc.authorize_redirect(request, redirect_uri)
 
 
+def _fill_profile(username: str, name: str | None, photo: str | None) -> None:
+    """Sets a profile's name/photo only where it has none yet — a name or
+    photo someone set on purpose is never overwritten from here."""
+    profile = config.get_user_profile(username)
+    full_name = profile.get("full_name") or (name or "").strip() or None
+    picture = profile.get("photo") or photo or None
+    if full_name != profile.get("full_name") or picture != profile.get("photo"):
+        config.set_user_profile(username, full_name, picture)
+
+
 @app.get("/auth/oidc/callback")
 async def oidc_callback(request: Request):
     if AUTH_MODE != "oidc":
@@ -2012,16 +2074,23 @@ async def oidc_callback(request: Request):
     if not email or not userinfo.get("email_verified"):
         return RedirectResponse(f"/?auth_error={quote('That account has no verified email.')}")
     username = config.find_username_by_email(email)
-    if not username:
-        # Anyone who gets this far is already allowed through metroon, which
-        # gates every other agorae service the same way — so being allowed
-        # in is enough on its own, same as archeion/stoa auto-provisioning
-        # on first login. This account starts in zero projects/note bases;
-        # a project/kb admin adding them as a member is what gives it
-        # somewhere to actually work, not what gates login itself.
-        with git_store.LOCK:
+    with git_store.LOCK:
+        if not username:
+            # Anyone who gets this far is already allowed through metroon, which
+            # gates every other agorae service the same way — so being allowed
+            # in is enough on its own, same as archeion/stoa auto-provisioning
+            # on first login. This account starts in zero projects/note bases;
+            # a project/kb admin adding them as a member is what gives it
+            # somewhere to actually work, not what gates login itself.
             username = config.provision_user_from_email(email)
-            git_store.commit_all(config.WORKSPACE_DIR, f"Provision {username}", username)
+            message = f"Provision {username}"
+        else:
+            message = f"Update {username} profile (from sign-in)"
+        # metroon's name and photo fill whatever this profile is still missing
+        # (profile-sync only reaches accounts that already existed when the
+        # person last saved their metroon profile)
+        _fill_profile(username, userinfo.get("name"), userinfo.get("picture"))
+        git_store.commit_all(config.WORKSPACE_DIR, message, username)
     request.session["user"] = username
     return RedirectResponse("/")
 
@@ -2744,6 +2813,33 @@ def project_delete(slug: str, req: DeleteScopeRequest, user: str = Depends(requi
     return _delete_project(slug, req, user)
 
 
+USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+
+
+def _member_username(req: MemberRequest) -> str:
+    """Who a member add is about, under the caller's git lock. An email
+    resolves to the account already linked to it, or provisions one (named
+    from metroon, the same way a first sign-in would) — never re-linking an
+    existing account's email. A username must be an existing account or,
+    for someone who has never signed in (dev mode), a well-formed new one."""
+    if req.email:
+        email = req.email.strip().lower()
+        if "@" not in email:
+            raise HTTPException(400, f"Invalid email: {req.email!r}")
+        username = config.find_username_by_email(email)
+        if not username:
+            username = config.provision_user_from_email(email)
+            entry = next((e for e in _metroon_directory() if (e.get("email") or "").lower() == email), {})
+            _fill_profile(username, entry.get("name"), entry.get("picture"))
+        return username
+    username = (req.username or "").strip()
+    if not username:
+        raise HTTPException(400, "Pick someone to add.")
+    if username not in config.list_known_users() and not USERNAME_RE.match(username):
+        raise HTTPException(400, f"Invalid username: {username!r} (lowercase letters, digits, '.', '_' or '-').")
+    return username
+
+
 @app.post("/api/projects/{slug}/members")
 def add_project_member(slug: str, req: MemberRequest, user: str = Depends(require_project_admin)):
     if config.is_personal_project(slug):
@@ -2756,15 +2852,14 @@ def add_project_member(slug: str, req: MemberRequest, user: str = Depends(requir
         # "only these people", which would otherwise lock out the admin doing it
         # if they added someone else without also adding themselves
         was_open = not config.get_members(slug)
-        roles = config.set_member_role(slug, req.username, req.role)
+        username = _member_username(req)
+        roles = config.set_member_role(slug, username, req.role)
         if was_open and user not in roles:
             roles = config.set_member_role(slug, user, "admin")
-        if req.email:
-            config.link_user_email(req.username, req.email)
-        git_store.commit_all(config.WORKSPACE_DIR, f"Add {req.username} to {slug}", user)
+        git_store.commit_all(config.WORKSPACE_DIR, f"Add {username} to {slug}", user)
     _sync_project_collaborators_to_archeion(slug)
     _sync_submodule_collaborators(config.project_dir(slug))
-    return {"members": roles}
+    return {"members": roles, "username": username}
 
 
 @app.delete("/api/projects/{slug}/members/{username}")
@@ -3153,15 +3248,14 @@ def add_kb_member(slug: str, req: MemberRequest, user: str = Depends(require_kb_
         # same safeguard as add_project_member: don't let enabling membership on
         # a previously-open note base lock out the admin who just turned it on
         was_open = not config.get_kb_members(slug)
-        roles = config.set_kb_member_role(slug, req.username, req.role)
+        username = _member_username(req)
+        roles = config.set_kb_member_role(slug, username, req.role)
         if was_open and user not in roles:
             roles = config.set_kb_member_role(slug, user, "admin")
-        if req.email:
-            config.link_user_email(req.username, req.email)
-        git_store.commit_all(config.WORKSPACE_DIR, f"Add {req.username} to {slug}", user)
+        git_store.commit_all(config.WORKSPACE_DIR, f"Add {username} to {slug}", user)
     _sync_kb_collaborators_to_archeion(slug)
     _sync_submodule_collaborators(config.kb_dir(slug))
-    return {"members": roles}
+    return {"members": roles, "username": username}
 
 
 @app.delete("/api/knowledge-bases/{slug}/members/{username}")

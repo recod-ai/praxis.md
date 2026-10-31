@@ -2295,10 +2295,10 @@ async function renderMembers() {
   membersList.innerHTML = "";
   const isAdmin = data.role === "admin";
   addMemberForm.hidden = !isAdmin;
-  if (isAdmin) {
-    loadUserProfiles();
-    loadMemberDirectory();
-  }
+  if (isAdmin) loadPeople(true); // fresh each time Settings opens; the picker shows "Loading…" until then
+  // names/photos must be in before the rows below are drawn — otherwise
+  // someone added since the page loaded shows up as a bare username
+  await loadUserProfiles();
 
   // both a project and a note base have a name/icon now (see kb.yml/
   // project.yml's own `name`/`icon`) — only the members list's shape
@@ -2334,7 +2334,9 @@ async function renderMembers() {
     const role = data.members[username];
     const row = document.createElement("div");
     row.className = "member-row";
-    row.innerHTML = avatarHTML(username) + `<span class="member-name">${displayNameFor(username)}</span>` +
+    const name = displayNameFor(username);
+    row.innerHTML = avatarHTML(username) +
+      `<span class="member-name">${escapeAttr(name)}${name !== username ? ` <span class="muted">${escapeAttr(username)}</span>` : ""}</span>` +
       `<span class="badge badge-status">${role}</span>`;
 
     if (isAdmin) {
@@ -2348,8 +2350,13 @@ async function renderMembers() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ username, role: roleSelect.value }),
         });
-        if (r.ok) renderMembers();
-        else alert((await r.json()).detail || "Could not update role.");
+        if (r.ok) {
+          renderMembers();
+          showToast(`${name} is now ${roleSelect.value}.`);
+        } else {
+          roleSelect.value = role;
+          showToast((await r.json().catch(() => ({}))).detail || "Could not update role.", "error");
+        }
       });
       row.appendChild(roleSelect);
 
@@ -2357,8 +2364,12 @@ async function renderMembers() {
       removeBtn.textContent = "Remove";
       removeBtn.addEventListener("click", async () => {
         const r = await fetch(`${scopeMembersUrl()}/${encodeURIComponent(username)}`, { method: "DELETE" });
-        if (r.ok) renderMembers();
-        else alert((await r.json()).detail || "Could not remove member.");
+        if (r.ok) {
+          renderMembers();
+          showToast(`Removed ${name}.`);
+        } else {
+          showToast((await r.json().catch(() => ({}))).detail || "Could not remove member.", "error");
+        }
       });
       row.appendChild(removeBtn);
     }
@@ -2544,33 +2555,26 @@ function escapeAttr(s) {
   return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-// Same derivation as config.provision_user_from_email on the server, just
-// so the username this suggests matches the account someone would already
-// get auto-provisioned with on their first OIDC login (see PRAXIS.md) —
-// purely a starting point, the admin can still edit it before submitting.
-function suggestUsernameFromEmail(email) {
-  return (email.split("@")[0] || "").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
-}
+let peopleCache = null; // GET /api/people — accounts here plus everyone metroon allows, merged by email
+let peopleLoading = null;
 
-let memberDirectory = null;
-
-// Everyone allowed through metroon (see GET /api/directory) — backs the
-// add-member picker below so an admin can find someone instead of typing
-// their email from memory. Loaded once per page load (the allowlist
-// doesn't change often enough to justify refetching every time the
-// Members panel opens).
-async function loadMemberDirectory() {
-  // an empty answer (metroon briefly unreachable, a failed request) is not
-  // cached — it's asked again next time, instead of leaving the suggestions
-  // empty until the page is reloaded
-  if (memberDirectory && memberDirectory.length) return memberDirectory;
-  try {
-    const res = await fetch("/api/directory");
-    memberDirectory = res.ok ? await res.json() : [];
-  } catch {
-    memberDirectory = [];
-  }
-  return memberDirectory;
+// Who can be added as a member (see main.py's _people). Refetched each time
+// Settings opens (forced) so someone who just signed in or was just allowed
+// through metroon shows up without reloading the page; otherwise reused.
+function loadPeople(force = false) {
+  if (peopleLoading) return peopleLoading;
+  if (peopleCache && !force) return Promise.resolve(peopleCache);
+  peopleLoading = fetch("/api/people")
+    .then((res) => (res.ok ? res.json() : peopleCache || []))
+    .catch(() => peopleCache || [])
+    .then((people) => {
+      peopleCache = people;
+      peopleLoading = null;
+      // an open picker re-filters with the fresh list
+      if (document.activeElement === addMemberInput) addMemberInput.dispatchEvent(new Event("input"));
+      return people;
+    });
+  return peopleLoading;
 }
 
 // --- reusable "type to find a person" combobox ---------------------------
@@ -2579,9 +2583,11 @@ async function loadMemberDirectory() {
 // whatever candidate pool it's handed — project/kb membership
 // (scopeConfig.members) and the metroon directory (GET /api/directory) are
 // both already fetched from the server elsewhere, this doesn't re-fetch
-// anything itself. A candidate is {id, primary, secondary?, avatarSeed}:
+// anything itself. A candidate is {id, primary, secondary?, avatarSeed, photo?}:
 // `id` is what's handed to onSelect, `primary`/`secondary` are what's
-// shown, `avatarSeed` is what avatarHTML() keys its photo/initials off of.
+// shown, `avatarSeed` is what avatarHTML() keys its photo/initials off of
+// (or `photo`, for someone with no account here yet). getCandidates may
+// return null while its list is still loading.
 const userPickerRegistry = new WeakMap();
 
 function attachUserPicker(input, { getCandidates, onSelect, maxResults = 8 }) {
@@ -2640,6 +2646,13 @@ function attachUserPicker(input, { getCandidates, onSelect, maxResults = 8 }) {
   function renderMenu() {
     const query = input.value.trim().toLowerCase();
     const pool = config.getCandidates();
+    if (pool === null) {
+      currentMatches = [];
+      menu.innerHTML = '<div class="user-picker-empty">Loading people…</div>';
+      positionMenu();
+      menu.hidden = false;
+      return;
+    }
     currentMatches = (query
       ? pool.filter(
           (c) =>
@@ -2654,7 +2667,7 @@ function attachUserPicker(input, { getCandidates, onSelect, maxResults = 8 }) {
       ? currentMatches
           .map(
             (c, i) =>
-              `<div class="user-picker-option${i === activeIndex ? " active" : ""}" data-index="${i}">${avatarHTML(c.avatarSeed)}<span>${escapeAttr(c.primary)}${c.secondary ? ` <span class="muted">${escapeAttr(c.secondary)}</span>` : ""}</span></div>`
+              `<div class="user-picker-option${i === activeIndex ? " active" : ""}" data-index="${i}">${c.photo ? `<span class="avatar avatar-photo"><img src="${escapeAttr(c.photo)}" alt="" /></span>` : avatarHTML(c.avatarSeed)}<span class="user-picker-text"><span>${escapeAttr(c.primary)}</span>${c.secondary ? `<span class="muted">${escapeAttr(c.secondary)}</span>` : ""}</span></div>`
           )
           .join("")
       : '<div class="user-picker-empty">No matches</div>';
@@ -2735,26 +2748,24 @@ attachUserPicker(headerAssignedAdd, {
   },
 });
 
-// Who the "add member" field suggests: everyone praxis already knows (an
-// account is auto-created on first login, so that's most people), minus the
-// current members, then anyone metroon allows who hasn't logged in yet. No
-// email is shown or typed — for that last group it's kept only in
-// pendingMemberEmail so the server can link the account they'll get.
+// Who the "add member" field suggests: everyone in GET /api/people who
+// isn't a member yet — people with an account here and people metroon
+// allows who never signed in (added by email; the server makes their
+// account). Named people first, then alphabetically.
 function addMemberCandidates() {
+  if (!peopleCache) return null;
   const members = new Set(scopeConfig ? Object.keys(scopeConfig.members) : []);
-  const known = Object.keys(userProfiles).filter((u) => !members.has(u));
-  const knownNames = new Set(Object.keys(userProfiles).map((u) => displayNameFor(u).toLowerCase()));
-  const out = known.map((u) => {
-    const name = displayNameFor(u);
-    return { id: u, primary: name, secondary: name !== u ? u : "", avatarSeed: u };
-  });
-  for (const p of memberDirectory || []) {
-    const username = suggestUsernameFromEmail(p.email);
-    if (!username || userProfiles[username] || members.has(username)) continue;
-    if (p.name && knownNames.has(p.name.toLowerCase())) continue;
-    out.push({ id: username, primary: p.name || username, secondary: p.name ? username : "", avatarSeed: p.name || username, email: p.email });
-  }
-  return out;
+  return peopleCache
+    .filter((p) => !(p.username && members.has(p.username)))
+    .map((p) => ({
+      id: p.username || p.email,
+      primary: p.name || p.username || p.email,
+      secondary: [p.name && p.username, p.email, !p.username && "hasn't used praxis yet"].filter(Boolean).join(" · "),
+      avatarSeed: p.username || p.name || p.email,
+      photo: p.photo || null,
+      person: p,
+    }))
+    .sort((a, b) => (!!b.person.name - !!a.person.name) || a.primary.localeCompare(b.primary));
 }
 
 // --- a small reusable dialog wrapper around attachUserPicker, for the
@@ -2815,40 +2826,66 @@ function pickUser({ title, getCandidates }) {
   });
 }
 
-let pendingMemberEmail = null;
+// Adding a member: pick someone from the list (the field then shows their
+// name), choose a role, Add. Without a pick, the typed text still works if
+// it names exactly one person, or is an email; in dev mode, any username.
+let pickedMember = null;
 const addMemberInput = document.getElementById("add-member-input");
-addMemberInput.addEventListener("focus", () => {
-  if (!(memberDirectory && memberDirectory.length)) loadMemberDirectory();
+const addMemberStatus = document.getElementById("add-member-status");
+const addMemberBtn = addMemberForm.querySelector('button[type="submit"]');
+addMemberInput.addEventListener("focus", () => loadPeople());
+addMemberInput.addEventListener("input", (e) => {
+  if (e.isTrusted) pickedMember = null; // typing after a pick starts over
+  addMemberStatus.textContent = "";
 });
-// typing after a pick makes it a plain username again
-addMemberInput.addEventListener("input", () => { pendingMemberEmail = null; });
 attachUserPicker(addMemberInput, {
   getCandidates: addMemberCandidates,
   maxResults: 50, // the whole list scrolls; typing narrows it
   onSelect: (candidate) => {
-    addMemberInput.value = candidate.id;
-    pendingMemberEmail = candidate.email || null;
+    pickedMember = candidate.person;
+    addMemberInput.value = candidate.primary;
+    addMemberStatus.textContent = "";
   },
 });
 
+function typedMember(text) {
+  const t = text.trim().toLowerCase();
+  if (!t) return null;
+  const pool = (addMemberCandidates() || []).map((c) => c.person);
+  const exact = pool.filter((p) => [p.username, p.email, p.name].some((v) => (v || "").toLowerCase() === t));
+  if (exact.length === 1) return exact[0];
+  if (t.includes("@")) return { email: t };
+  if (authMode === "dev") return { username: t };
+  return null;
+}
+
 addMemberForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const input = document.getElementById("add-member-input");
-  const roleSelect = document.getElementById("add-member-role");
-  const username = input.value.trim();
-  const email = pendingMemberEmail;
-  if (!username || !scope) return;
+  if (!scope) return;
+  const person = pickedMember || typedMember(addMemberInput.value);
+  if (!person) {
+    addMemberStatus.textContent = "Pick someone from the list.";
+    addMemberInput.focus();
+    return;
+  }
+  const role = document.getElementById("add-member-role").value;
+  addMemberBtn.disabled = true;
+  addMemberStatus.textContent = "Adding…";
   const res = await fetch(scopeMembersUrl(), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, role: roleSelect.value, email: email || null }),
+    body: JSON.stringify(person.username ? { username: person.username, role } : { email: person.email, role }),
   });
+  addMemberBtn.disabled = false;
   if (res.ok) {
-    input.value = "";
-    pendingMemberEmail = null;
-    renderMembers();
+    const { username } = await res.json();
+    addMemberInput.value = "";
+    addMemberStatus.textContent = "";
+    pickedMember = null;
+    await renderMembers();
+    showToast(`Added ${displayNameFor(username)} as ${role}.`);
   } else {
-    alert((await res.json()).detail || "Could not add member.");
+    addMemberStatus.textContent = (await res.json().catch(() => ({}))).detail || "Could not add member.";
   }
 });
 
