@@ -1,6 +1,6 @@
 # 3. HTTP API — route index
 
-Every route the server exposes, generated from `app/main.py` at commit `f56496f` (134 routes), plus the two delete routes added on 2026-10-31 (marked *new*, no line number). **Auth**: `none` = anonymous; `logged in` = any session; `member` = scope member of any role, guests included (an *open* scope, with no members, admits everyone as admin); `editor+` = editor or admin; `admin` = scope admin. Item-, folder-, attachment- and highlight-level rules (owner, assignee, folder ACL, uploader, author) come on top — see the detail documents and [01-business-rules.md §2](01-business-rules.md#2-permission-matrix).
+Every route the server exposes, generated from `app/main.py` at commit `f56496f` (134 routes), plus the routes added on 2026-10-31 (marked *new*, no line number). **Auth**: `none` = anonymous; `logged in` = any session; `member` = scope member of any role, guests included (an *open* scope, with no members, admits everyone as admin); `editor+` = editor or admin; `admin` = scope admin. Item-, folder-, attachment- and highlight-level rules (owner, assignee, folder ACL, uploader, author) come on top — see the detail documents and [01-business-rules.md §2](01-business-rules.md#2-permission-matrix).
 
 Note bases (`/api/knowledge-bases/{slug}/…`) mirror the project content routes one for one; the differences are listed in [3b §11](03b-api-content.md#11-project-vs-note-base-differences-exhaustive).
 
@@ -9,6 +9,7 @@ Cross-cutting contracts (error envelope `{detail}`, 422 for validation, **423** 
 | Method | Path | Auth | Detail | `main.py` |
 |---|---|---|---|---|
 | GET | `/api/users` | none | [3a](03a-api-identity-and-admin.md) | 1911 |
+| GET | `/api/people` | logged in | [3a §1.2b](03a-api-identity-and-admin.md#12b-people-and-names--changes-of-2026-10-31) | *new* |
 | GET | `/api/directory` | logged in | [3a](03a-api-identity-and-admin.md) | 1924 |
 | GET | `/api/auth/config` | none | [3a](03a-api-identity-and-admin.md) | 1954 |
 | GET | `/api/session` | none | [3a](03a-api-identity-and-admin.md) | 1968 |

@@ -200,6 +200,12 @@ Format: **Goal / Actor / Preconditions / Main flow / Alternatives & exceptions /
 - **Main (remove)**: `DELETE .../members/{username}` (`main:2705-2714`).
 - **Exceptions**: invalid role → 400. Personal project → 400. **No guard** for removing or demoting the last admin, or oneself (E-1, E-2, E-3).
 - **Post**: removing a member does not touch items they own or are assigned to (E-4).
+- **Changed 2026-10-31** (`_member_username`, `_people`; tests in `tests/test_people.py`):
+  - The picker lists `GET /api/people`: accounts here plus everyone metroon allows, merged by email, with metroon's name and photo filling what a profile lacks.
+  - Picking someone with an account sends `{username}`. Picking someone who never signed in sends `{email}`, and the server finds the account linked to that email or provisions one named from metroon. The username is no longer guessed in the browser.
+  - The email of an existing account is **never** rewritten (E-7 fixed). A new username must match `^[a-z0-9][a-z0-9._-]{0,63}$`.
+  - Errors show inline under the field, and role changes and removals report through toasts instead of `alert()`.
+  - The member list waits for profiles before drawing its rows, so a name no longer shows as a bare username.
 
 ### UC-5 Archive / unarchive a scope
 - **Actor**: a scope admin. **Main**: `POST .../archive {archived}` sets or removes `archived: true` (`cfg:347-353,644-650`).
@@ -460,7 +466,7 @@ Each entry gives the scenario, then the behavior, then where it is defined. "Tes
 - **E-4** A removed member still owns or is assigned to items: the files are unchanged. The user loses access (403). Their items' headers cannot be edited until someone re-adds them. Their Now entries are hidden, not deleted (`main:2238-2239`). Their pending requests go stale only if they are no longer assigned.
 - **E-5** Ownership is transferred to a non-member, a guest, a nonexistent user or an empty string: accepted (`main:1810-1825`). The header becomes uneditable by anyone in the app. **[SUSPECT]** The client only offers members (`js:1722-1725`) **[CLIENT-ONLY]**.
 - **E-6** The first member is added to an open scope without including oneself: the actor is auto-added as admin (`main:2693-2696,3085-3088`).
-- **E-7** Adding a member with an `email` overwrites that username's profile email. Any project admin can therefore re-point another user's OIDC email (`main:2697-2698`; `cfg:753-763`). **[SUSPECT — security]**
+- **E-7** *(fixed 2026-10-31)* At the baseline, adding a member with an `email` overwrote that username's profile email, so any project admin could re-point another user's OIDC email (`main:2697-2698`; `cfg:753-763`). Now an email only ever finds or creates the account it belongs to (UC-4).
 - **E-8** A guest who is an item's owner or assignee: every write route returns 403 (schema:337-342). Exceptions: E-20, Now, status requests, unlock.
 - **E-9** Dev login with an arbitrary username: accepted. That user immediately sees every open scope as admin (`main:1973-1978`; `cfg:313-315`).
 

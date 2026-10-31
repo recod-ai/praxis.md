@@ -10,9 +10,9 @@ Severity: **S** security, **D** data integrity or data loss, **C** consistency /
 
 | # | Today | Detail | Suggestion for v2 |
 |---|---|---|---|
-| S1 | Usernames are never validated (dev login, member add, profile save) and are used in file paths (`users/<u>.yml`, `projects/personal-<u>`). `../` reaches outside the intended directory. An empty username "logs in" and then gets 401 everywhere. | [3a §1.5, §1.9, §5.7](03a-api-identity-and-admin.md#15-post-apilogin-mainpy1973-1978) | One username grammar (e.g. `^[a-z0-9][a-z0-9._-]{0,63}$`), enforced at every entry point. |
+| S1 | *(partly fixed 2026-10-31: member add validates new usernames)* Usernames are never validated (dev login, member add, profile save) and are used in file paths (`users/<u>.yml`, `projects/personal-<u>`). `../` reaches outside the intended directory. An empty username "logs in" and then gets 401 everywhere. | [3a §1.5, §1.9, §5.7](03a-api-identity-and-admin.md#15-post-apilogin-mainpy1973-1978) | One username grammar (e.g. `^[a-z0-9][a-z0-9._-]{0,63}$`), enforced at every entry point. |
 | S2 | The `template` name on item create is not sanitized: `../../…` reads any server file into a new item's body. | [3b §3.4](03b-api-content.md#34-post-items--create-project-2978-kb-3313) | Resolve templates by name inside the templates dir only. |
-| S3 | Adding a member with `email` overwrites that user's login email. Any scope admin can re-point another person's OIDC sign-in. | [01 E-7](01-business-rules.md#4-edge-cases-and-exceptions-numbered) | The email belongs to the identity provider; scope admins invite, they don't edit identities. |
+| S3 | *(fixed 2026-10-31, see UC-4)* Adding a member with `email` overwrote that user's login email. Any scope admin can re-point another person's OIDC sign-in. | [01 E-7](01-business-rules.md#4-edge-cases-and-exceptions-numbered) | The email belongs to the identity provider; scope admins invite, they don't edit identities. |
 | S4 | Removing the last member writes `members: {}`, which means "open": every logged-in user becomes admin. | [01 E-2](01-business-rules.md#4-edge-cases-and-exceptions-numbered), [3a §5.8](03a-api-identity-and-admin.md#58-delete-apiprojectsslugmembersusername-mainpy2705-2714) | Make "open" an explicit flag; never derive it from an empty map. |
 | S5 | Nothing stops removing or demoting the last admin, oneself included. | [01 E-1, E-3](01-business-rules.md#4-edge-cases-and-exceptions-numbered) | Refuse the change that leaves a scope without an admin. |
 | S6 | Unlocking an already-open project accepts any secret. Any member, guests included, can unlock; only admins can lock. | [01 E-12, E-13](01-business-rules.md#4-edge-cases-and-exceptions-numbered) | Always verify the secret; decide who may unlock. |
@@ -69,7 +69,23 @@ Severity: **S** security, **D** data integrity or data loss, **C** consistency /
 | C15 | 21 rules are enforced only in the browser (title required, status reset on kind change, drag handles, priority sort, Home buckets, photo size, …). | [01 §5](01-business-rules.md#5-rules-that-live-only-in-the-browser-rewrite-must-place-them) | Decide, rule by rule, which ones become server rules. |
 | C16 | The single global `threading.Lock` and in-memory event bus, presence and vault registry assume one process with one worker. | [2 §0](02-data-model.md#0-ground-rules-the-current-system-follows) | Decide whether v2 must scale beyond one process. |
 
-## 7.4 Where `docs/design/schema.md` disagrees with the code
+## 7.4 People, names and membership: plan for v2
+
+Adding people to a project works, but it was bumpy. Names often showed as bare usernames. The picker listed some
+people twice. It guessed usernames in the browser. And it reported errors with `alert()`. The fixes of 2026-10-31
+(UC-4) smooth the current version. These are the underlying causes v2 should remove:
+
+| # | Today | Why it hurts | Direction for v2 |
+|---|---|---|---|
+| P1 | A person's name and photo live in up to three places: praxis's `users/<u>.yml`, metroon's profile, and the signup request. praxis learns them only through `profile-sync` (when someone saves their metroon profile *and* already has a praxis account), at sign-in (since 2026-10-31), or from the directory at read time. | Names go missing or stale, depending on the order things happened. | metroon (the identity provider) is the single source of name and photo. praxis keeps only a cache keyed by the person's id, refreshed on sign-in and on a short TTL, and never treats its copy as authoritative. |
+| P2 | Identity is a praxis username derived from the email's local part (`ana`, then `ana-2`, …). The email is the only link to metroon, and a scope admin could edit it (S3). | Two systems guess the same name independently. A changed email orphans the account. | Key people by the OIDC `sub` (stable, issued by metroon). The username becomes a display handle. The email is read from the identity provider, never written by praxis. |
+| P3 | Adding someone who never signed in creates their account on the spot (provisioning), so praxis accumulates accounts for people who may never come. | Many dormant accounts; the picker can't tell "invited" from "active". | Membership by **invitation**: a pending membership keyed by email or `sub`, turned into a real one at first sign-in, visible as "invited" in Settings and revocable. |
+| P4 | The picker loads every person in the client (`/api/people`) and filters there. Photos are data URIs inside YAML in git. | Doesn't scale past a lab; the git history carries every photo ever set. | Server-side search (`GET /people?q=`) returning `{id, name, photo_url, handle, state: member \| account \| invitable}`. Photos are served by URL, out of git. |
+| P5 | Membership rules have gaps: removing the last member opens the scope to everyone (S4), the last admin can leave (S5), and roles change with no confirmation. | Accidental lock-outs or accidental openness. | An explicit "open" flag. Refuse the change that leaves no admin. Confirm demoting or removing yourself. |
+| P6 | Every place that shows a person builds its own label (`displayNameFor`, `avatarHTML`, picker rows, member rows). | Inconsistent names and photos across views. | One person component (avatar, name, handle, hover card) used everywhere. |
+| P7 | Member changes publish no live event; other admins' Settings and pickers go stale. | Two admins editing members at once see old lists. | Publish `members_changed` and refresh pickers on it. |
+
+## 7.5 Where `docs/design/schema.md` disagrees with the code
 
 The code is right about what happens; the design doc is out of date on these points.
 

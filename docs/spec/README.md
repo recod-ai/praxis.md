@@ -8,6 +8,7 @@ contract (git blob shas as versions, files as the source of truth), it is descri
 - **Baseline**: commit `f56496f` (2026-10-26). Every `file:line` reference points at that commit.
 - **Later additions** are folded in and marked with their date, referenced by function name instead of line:
   - 2026-10-31: deleting a project or note base ([1 UC-5b](01-business-rules.md#uc-5b-delete-a-scope), [3a §5.6b](03a-api-identity-and-admin.md#56b-delete-apiprojectsslug-project_delete-_delete_project)).
+  - 2026-10-31: names from metroon and a reworked add-member flow ([1 UC-4](01-business-rules.md#uc-4-manage-members), [3a §1.2b](03a-api-identity-and-admin.md#12b-people-and-names--changes-of-2026-10-31)); the plan for people and membership in v2 is [7 §7.4](07-issues-and-decisions.md#74-people-names-and-membership-plan-for-v2).
 - **Method**: the code was read in full and the test suite was used as evidence. Some behaviors were also
   confirmed by running the app against a throwaway workspace (marked "probed"). Where the code and
   `docs/design/schema.md` disagree, **the code is described** and the disagreement is noted.
@@ -18,12 +19,12 @@ contract (git blob shas as versions, files as the source of truth), it is descri
 |---|---|
 | [1. Business rules and use cases](01-business-rules.md) | Who can do what, the 25 use cases, and the 70+ numbered edge cases (`E-n`), plus the rules that live only in the browser (`C-n`) |
 | [2. Data model and storage](02-data-model.md) | The workspace layout on disk, every entity and field, relationships, identifiers, index, git usage, encryption, and an ER diagram |
-| [3. API route index](03-api-index.md) | All 136 HTTP routes in one table, with their auth requirement |
+| [3. API route index](03-api-index.md) | All 137 HTTP routes in one table, with their auth requirement |
 | [3a. API: identity and administration](03a-api-identity-and-admin.md) | Login and session, profiles, templates, Home (`/api/me`: My tasks, To close, Now, status requests), projects and note bases, members, statuses, workflow, archive, encryption |
 | [3b. API: content](03b-api-content.md) | Items, the save and merge protocol, folders, attachments, PDF reading notes, highlights, submodule folders, SSE events and presence |
 | [5. External dependencies](05-external-dependencies.md) | metroon (OIDC, directory, profile sync), archeion/Forgejo (mirror, submodule repos), bibliographic APIs, CDN libraries, deployment, environment variables, and the lack of background jobs |
 | [6. Client and navigation](06-client-and-navigation.md) | Views, link formats inside notes, the URL model (none today), the client save protocol, live updates, local storage keys and shortcuts |
-| [7. Known issues and decisions](07-issues-and-decisions.md) | Security, data-integrity and consistency problems, each with a suggestion, plus where the design doc is out of date |
+| [7. Known issues and decisions](07-issues-and-decisions.md) | Security, data-integrity and consistency problems, each with a suggestion, the plan for people and membership, plus where the design doc is out of date |
 | [8. Identity and addressing](08-identity-and-addressing.md) | The identifiers that exist today, why links break, and requirements and options for stable folder and file ids in v2 |
 
 There is no document 4: events and concurrency are specified where they are used, in

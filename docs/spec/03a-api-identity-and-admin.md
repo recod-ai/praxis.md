@@ -118,6 +118,24 @@ Notes:
   metroon's contract. On an httpx error, a non-2xx response or invalid JSON, it logs a warning and returns `[]`.
 - Status: 200 (or 401).
 
+### 1.2b People and names — changes of 2026-10-31
+
+These changes landed after the baseline. They are referenced by function name.
+
+- **`_metroon_directory()`** fetches metroon's `/internal/directory`, now `[{email, name, picture}]`, where `picture` is metroon's public avatar URL or null.
+  - The answer is cached for 60 s.
+  - When metroon fails, the last good answer is kept.
+  - `GET /api/directory` returns this list.
+- **`_people()`** returns every known account as `{username, name, photo, email}`.
+  - A missing `name` or `photo` is filled from the directory entry with the same email.
+  - Then come directory people with no account yet: `username: null`.
+- **`GET /api/people`** (logged in) returns `_people()`. It exposes the same emails as `/api/directory` and backs the add-member picker.
+- **`GET /api/users`**:
+  - unchanged when anonymous;
+  - when signed in, it returns `{username, full_name, photo}` with metroon's name and photo filled in, still without email.
+- **OIDC callback**: after resolving or provisioning the account, `_fill_profile` copies the userinfo `name` and `picture` into the profile **only where empty**. Commits `Provision <u>`, or `Update <u> profile (from sign-in)` when something changed.
+- **Members** (`POST …/members`, project and note base): see §5.7.
+
 ### 1.3 `GET /api/auth/config` (`main.py:1954-1965`)
 - Auth: none.
 - Response: `{"mode": "dev"|"oidc", "metroon_profile_url": "<PRAXIS_METROON_PUBLIC_URL>/profile" | null}`.
@@ -629,6 +647,15 @@ Sealed projects are skipped at startup and migrated on the next unlock. Migrated
 - Response: `{"slug": "<slug>"}`, status 200.
 
 ### 5.7 `POST /api/projects/{slug}/members` (`main.py:2682-2702`)
+> **Changed 2026-10-31.**
+> - The body is `MemberRequest {username?: str, role, email?: str}`, and `_member_username` decides who is added:
+>   - an `email` finds the account linked to it, or provisions one named from metroon; an email without `@` is a 400;
+>   - otherwise `username` must be an existing account or match `^[a-z0-9][a-z0-9._-]{0,63}$` (400 otherwise); none given is a 400.
+> - An existing account's email is never rewritten.
+> - The commit is `Add <resolved username> to <slug>`.
+> - The response adds `username`: `{"members": {...}, "username": "<resolved>"}`.
+>
+> The baseline description below (email linking, unvalidated username) no longer applies.
 - Auth: `require_project_admin`.
 - Body `MemberRequest {username: str, role: str = "editor", email: str|null = null}` (`main.py:86-89`).
 - Checks:
