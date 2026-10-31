@@ -158,6 +158,10 @@ class ArchiveRequest(BaseModel):
     archived: bool
 
 
+class DeleteScopeRequest(BaseModel):
+    confirm: str  # the scope's current name, typed by the person deleting it
+
+
 class NewScopeRequest(BaseModel):
     """Creating a project or note base — just a name (icon optional, falls
     back to the type's default). Slug is derived from the name server-side,
@@ -2668,6 +2672,62 @@ def project_update_config(slug: str, req: ProjectConfigRequest, user: str = Depe
     return result
 
 
+# --- deleting a whole project or note base ---
+#
+# Admin-only and confirmed by typing the scope's name. The directory leaves
+# the workspace (and with it every task, note, attachment, folder setting
+# and, for an encrypted project, its vault.enc) in one commit — so, like any
+# deleted note, an unencrypted scope can still be recovered from the git
+# history by someone with server access; an encrypted one can't. Submodule
+# folders are unlinked first (their Forgejo repos are kept, as always). Now
+# entries and status requests about it go too. Its archeion mirror repo is
+# kept but loses every collaborator, so nobody keeps reading it.
+
+def _check_delete_confirmation(name: str, req: DeleteScopeRequest) -> None:
+    if req.confirm.strip() != name.strip():
+        raise HTTPException(400, f"Type the name exactly ({name}) to confirm.")
+
+
+def _delete_scope_dir(scope_dir: Path, message: str, acting_user: str) -> None:
+    """Removes a scope's directory and everything the workspace tracks for
+    it — under the caller's git lock."""
+    notes_root = _notes_root(scope_dir)
+    for path in config.read_submodules_registry(notes_root):
+        git_store.remove_submodule(config.WORKSPACE_DIR, str((notes_root / path).relative_to(config.WORKSPACE_DIR)))
+    index.remove_scope(scope_dir)
+    shutil.rmtree(scope_dir)
+    git_store.commit_all(config.WORKSPACE_DIR, message, acting_user)
+
+
+def _delete_project(slug: str, req: DeleteScopeRequest, acting_user: str) -> dict:
+    if config.is_personal_project(slug):
+        raise HTTPException(400, "This is a personal project — it can't be deleted.")
+    name = config.get_project_name(slug)
+    _check_delete_confirmation(name, req)
+    encrypted = vault.has_vault(slug)
+    with git_store.LOCK:
+        open_dir = vault.active_dir(slug)
+        if open_dir:
+            index.remove_scope(open_dir)
+        vault.discard_project(slug, on_before_wipe=git_store.forget_repo)
+        _delete_scope_dir(config.project_dir(slug), f"Delete project {slug}", acting_user)
+        state_db.drop_project(slug)
+    events.bus.publish(f"project:{slug}", {"type": "scope_deleted", "by": acting_user})
+    if not encrypted:
+        archeion_mirror.sync_collaborators(slug, name, [], lambda u: None)
+    return {"slug": slug}
+
+
+def _delete_kb(slug: str, req: DeleteScopeRequest, acting_user: str) -> dict:
+    name = config.get_kb_name(slug)
+    _check_delete_confirmation(name, req)
+    with git_store.LOCK:
+        _delete_scope_dir(config.kb_dir(slug), f"Delete note base {slug}", acting_user)
+    events.bus.publish(f"kb:{slug}", {"type": "scope_deleted", "by": acting_user})
+    archeion_mirror.sync_collaborators(archeion_mirror.kb_repo_name(slug), name, [], lambda u: None)
+    return {"slug": slug}
+
+
 @app.post("/api/projects/{slug}/archive")
 def project_set_archived(slug: str, req: ArchiveRequest, user: str = Depends(require_project_admin)):
     if config.is_personal_project(slug):
@@ -2677,6 +2737,11 @@ def project_set_archived(slug: str, req: ArchiveRequest, user: str = Depends(req
         verb = "Archive" if req.archived else "Unarchive"
         git_store.commit_all(config.WORKSPACE_DIR, f"{verb} {slug}", user)
     return project_config(slug, user)
+
+
+@app.delete("/api/projects/{slug}")
+def project_delete(slug: str, req: DeleteScopeRequest, user: str = Depends(require_project_admin)):
+    return _delete_project(slug, req, user)
 
 
 @app.post("/api/projects/{slug}/members")
@@ -3073,6 +3138,11 @@ def kb_set_archived(slug: str, req: ArchiveRequest, user: str = Depends(require_
         verb = "Archive" if req.archived else "Unarchive"
         git_store.commit_all(config.WORKSPACE_DIR, f"{verb} {slug}", user)
     return kb_config(slug, user)
+
+
+@app.delete("/api/knowledge-bases/{slug}")
+def kb_delete(slug: str, req: DeleteScopeRequest, user: str = Depends(require_kb_admin)):
+    return _delete_kb(slug, req, user)
 
 
 @app.post("/api/knowledge-bases/{slug}/members")

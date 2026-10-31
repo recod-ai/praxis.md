@@ -165,6 +165,31 @@ reach the toggle from in the first place, and there'd be nothing to
 declutter (it's already excluded from the sidebar and only ever surfaces
 inside Home).
 
+### Deleting a project or note base
+
+Unlike archiving, **deleting** removes the scope. It's admin-only, at the
+very bottom of Settings, and confirmed by typing the scope's name: the
+client enables the button only when the name matches, and the server
+checks the same thing (`DELETE /api/{projects,knowledge-bases}/{slug}`,
+body `{confirm: "<name>"}`, 400 otherwise). Personal projects can't be
+deleted (400).
+
+One commit (`Delete project <slug>` / `Delete note base <slug>`) removes
+the whole directory: tasks, notes, attachments, highlights, folder
+settings, `project.yml`/`kb.yml` and, for an encrypted project, its
+`vault.enc`. A locked encrypted project is deleted without its password,
+and an open one has its decrypted copy wiped rather than resealed. Before
+that, submodule folders are unlinked as usual, keeping their Forgejo repos.
+The index rows go, and so do every Now entry and status request about the
+project. The archeion mirror repo is kept but loses all its collaborators,
+so nobody keeps reading it. Clients viewing the scope get a
+`scope_deleted` event and go back to Home.
+
+Since the workspace is a git repository, an unencrypted scope can still be
+recovered from its history by whoever administers the server. An encrypted
+one can't, because its history lived inside the vault. The slug becomes
+free for a new scope.
+
 ## Task
 
 ```yaml

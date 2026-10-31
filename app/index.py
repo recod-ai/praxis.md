@@ -83,6 +83,14 @@ def remove_item(scope_dir: Path, item_id: str) -> None:
     conn.commit()
 
 
+def remove_scope(scope_dir: Path) -> None:
+    """Drops every row of a scope that no longer exists (a deleted project
+    or note base)."""
+    conn = _connection()
+    conn.execute("DELETE FROM items WHERE scope_dir = ?", (str(scope_dir),))
+    conn.commit()
+
+
 def rebuild_scope(scope_dir: Path) -> None:
     conn = _connection()
     conn.execute("DELETE FROM items WHERE scope_dir = ?", (str(scope_dir),))

@@ -1640,3 +1640,10 @@ dialog form { display: flex; flex-direction: column; gap: 12px; padding: 20px; m
   #pdf-reader-body { grid-template-columns: 1fr; grid-template-rows: 55vh auto; overflow-y: auto; }
   #pdf-reader-side { border-left: 0; border-top: 1px solid var(--border); overflow: visible; }
 }
+
+/* deleting a project/note base from its Settings */
+#scope-delete-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#scope-delete-confirm { flex: 1; min-width: 180px; }
+.btn-danger { display: inline-flex; align-items: center; gap: 6px; background: transparent; color: var(--danger); border: 1px solid var(--danger); }
+.btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.btn-danger:disabled { opacity: .45; cursor: default; }

@@ -469,6 +469,11 @@ const vaultSecretValue = document.getElementById("vault-secret-value");
 const scopeArchiveFields = document.getElementById("scope-archive-fields");
 const archiveStatusText = document.getElementById("archive-status-text");
 const archiveToggleBtn = document.getElementById("archive-toggle-btn");
+const scopeDeleteFields = document.getElementById("scope-delete-fields");
+const scopeDeleteText = document.getElementById("scope-delete-text");
+const scopeDeleteForm = document.getElementById("scope-delete-form");
+const scopeDeleteConfirm = document.getElementById("scope-delete-confirm");
+const scopeDeleteBtn = document.getElementById("scope-delete-btn");
 const navArchivedSection = document.getElementById("nav-archived-section");
 const navArchived = document.getElementById("nav-archived");
 
@@ -939,6 +944,13 @@ function connectScopeEvents() {
       if (data.by === currentUser()) return; // our own save — already handled by saveCurrentDoc's own response
       loadItems();
       if (data.id && data.id === currentId) showRemoteUpdateBanner();
+    } else if (data.type === "scope_deleted") {
+      if (data.by === currentUser()) return; // our own delete — already back on Home
+      const name = scopeConfig?.name || "This project";
+      editorDialog.close();
+      selectHome();
+      refreshNavLists();
+      showToast(`${name} was deleted by ${data.by}.`, "error");
     } else if (data.type === "presence" && data.item_id === currentId) {
       renderPresence(data.users.filter((u) => u !== currentUser()));
     }
@@ -2315,6 +2327,7 @@ async function renderMembers() {
   }
 
   renderArchiveSection(data, isAdmin);
+  renderDeleteSection(data, isAdmin);
 
   const usernames = Object.keys(data.members);
   for (const username of usernames) {
@@ -2390,6 +2403,49 @@ archiveToggleBtn.addEventListener("click", async () => {
     showToast(scopeConfig.archived ? "Archived." : "Unarchived.");
   } else {
     showToast((await res.json()).detail || "Could not update archive status.", "error");
+  }
+});
+
+// Deleting the whole project/note base — admin-only, confirmed by typing its
+// name (the server checks the same thing). Everything inside goes in one
+// commit; see main.py's _delete_project for what else is cleaned up.
+function renderDeleteSection(data, isAdmin) {
+  scopeDeleteFields.hidden = !isAdmin || !!data.personal;
+  if (scopeDeleteFields.hidden) return;
+  const label = scope.type === "kb" ? "note base" : "project";
+  const what = scope.type === "kb" ? "every note, folder and attachment" : "every task, note, folder and attachment";
+  scopeDeleteText.textContent = `Deleting removes this ${label} and ${what} in it for everyone. ` +
+    "Only someone who administers the server can bring it back from the history" +
+    (scope.type === "project" ? ", and not at all if the project is encrypted" : "") +
+    `. Type its name, ${data.name}, to confirm.`;
+  scopeDeleteConfirm.value = "";
+  scopeDeleteConfirm.placeholder = data.name;
+  scopeDeleteBtn.disabled = true;
+  document.getElementById("scope-delete-label").textContent = `Delete this ${label}`;
+}
+
+scopeDeleteConfirm.addEventListener("input", () => {
+  scopeDeleteBtn.disabled = scopeDeleteConfirm.value.trim() !== (scopeConfig?.name || "").trim();
+});
+
+scopeDeleteForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (scopeDeleteBtn.disabled) return;
+  const base = scope.type === "project" ? `/api/projects/${scope.slug}` : `/api/knowledge-bases/${scope.slug}`;
+  scopeDeleteBtn.disabled = true;
+  const res = await fetch(base, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm: scopeDeleteConfirm.value }),
+  });
+  if (res.ok) {
+    const name = scopeConfig.name;
+    selectHome();
+    await refreshNavLists();
+    showToast(`Deleted ${name}.`);
+  } else {
+    scopeDeleteBtn.disabled = false;
+    showToast((await res.json().catch(() => ({}))).detail || "Could not delete.", "error");
   }
 });
 

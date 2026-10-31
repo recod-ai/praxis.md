@@ -230,6 +230,19 @@ def lock_project(slug: str, on_before_wipe=None) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
+def discard_project(slug: str, on_before_wipe=None) -> None:
+    """Forget an open project's decrypted copy without resealing it — only
+    for a project that's being deleted, whose vault.enc goes too. A no-op if
+    it isn't open."""
+    with _registry_lock:
+        entry = _registry.pop(slug, None)
+    if entry is None:
+        return
+    if on_before_wipe:
+        on_before_wipe(entry["path"])
+    shutil.rmtree(entry["path"], ignore_errors=True)
+
+
 def sweep_idle(on_before_wipe=None) -> list[str]:
     """Reseal every project that's been open longer than the idle timeout
     with no activity — called periodically from main.py's lifespan.

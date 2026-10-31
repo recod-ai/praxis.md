@@ -230,6 +230,16 @@
         </select>
         <button type="submit" class="btn-primary">+ Add</button>
       </form>
+      <div id="scope-delete-fields" hidden>
+        <h3 class="type-title-s" style="margin:28px 0 6px">Delete</h3>
+        <p id="scope-delete-text" class="type-body-m"></p>
+        <form id="scope-delete-form">
+          <input type="text" id="scope-delete-confirm" autocomplete="off" spellcheck="false" aria-label="Type the name to confirm" />
+          <button type="submit" id="scope-delete-btn" class="btn-danger" disabled>
+            <span class="material-symbols-outlined icon-inline" aria-hidden="true">delete_forever</span> <span id="scope-delete-label">Delete</span>
+          </button>
+        </form>
+      </div>
     </div>
   </main>
 
