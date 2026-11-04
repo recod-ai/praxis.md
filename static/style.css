@@ -1445,11 +1445,14 @@ dialog form { display: flex; flex-direction: column; gap: 12px; padding: 20px; m
 .tab-badge-alert { background: var(--primary); color: var(--on-primary); }
 
 .item-card, .kanban-card { position: relative; }
-.now-btn { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; opacity: 0.35; }
-.now-btn .material-symbols-outlined { font-size: 18px; }
-.item-card:hover .now-btn, .kanban-card:hover .now-btn, .now-btn:focus-visible, .now-btn.active { opacity: 1; }
+.card-actions { position: absolute; top: 6px; right: 6px; display: flex; gap: 2px; }
+.card-actions .btn-icon { width: 28px; height: 28px; opacity: 0.35; }
+.card-actions .material-symbols-outlined { font-size: 18px; }
+.item-card:hover .card-actions .btn-icon, .kanban-card:hover .card-actions .btn-icon, .card-actions .btn-icon:focus-visible, .now-btn.active { opacity: 1; }
 .now-btn.active, #now-btn.active { background: var(--primary-container); color: var(--on-primary-container); }
-.item-card:has(.now-btn), .kanban-card:has(.now-btn) { padding-right: 40px; }
+.card-delete-btn:hover { color: var(--danger); }
+.item-card:has(.card-actions), .kanban-card:has(.card-actions) { padding-right: 40px; }
+.item-card:has(.card-delete-btn), .kanban-card:has(.card-delete-btn) { padding-right: 70px; }
 .kanban-card:not([draggable="true"]) { cursor: pointer; }
 
 .now-banner { padding: 8px 12px; border-radius: var(--shape-sm); background: var(--tertiary-container); color: var(--on-tertiary-container); font-size: 13px; }

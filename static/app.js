@@ -2982,7 +2982,7 @@ async function renderHome() {
       const dueBit = task.due_date ? `<span class="item-meta">due ${task.due_date}</span>` : "";
       card.innerHTML = `<span class="item-title">${task.title || task.id}</span>${dueBit}` +
         badgesRowHTML(task) + peopleRowHTML(task);
-      card.appendChild(makeNowButton(group.project, task.id));
+      card.appendChild(makeCardActions(group.project, task));
       card.addEventListener("click", () => openTaskInProject(group.project, task.id));
       section.appendChild(card);
     }
@@ -3057,6 +3057,46 @@ async function refreshHomeState() {
   updateHomeBadges();
 }
 
+// The buttons in a task card's corner: Now, and delete for the task's owner
+// (the only one the server lets delete it). `canEdit` is false for a guest
+// of the current project; on Home it isn't known, and the server decides.
+function makeCardActions(project, task, canEdit = true) {
+  const box = document.createElement("div");
+  box.className = "card-actions";
+  box.appendChild(makeNowButton(project, task.id));
+  if (canEdit && task.owner === currentUser()) box.appendChild(makeDeleteTaskButton(project, task));
+  return box;
+}
+
+function makeDeleteTaskButton(project, task) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "btn-icon card-delete-btn";
+  btn.title = "Delete this task";
+  btn.setAttribute("aria-label", "Delete this task");
+  btn.innerHTML = '<span class="material-symbols-outlined" aria-hidden="true">delete</span>';
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    deleteTaskFromCard(project, task);
+  });
+  return btn;
+}
+
+async function deleteTaskFromCard(project, task) {
+  const title = task.title || task.id;
+  if (!confirm(`Delete "${title}"? This can't be undone.`)) return;
+  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/items/${encodeURIComponent(task.id)}`, { method: "DELETE" });
+  if (!res.ok) {
+    showToast((await res.json().catch(() => ({}))).detail || "Could not delete the task.", "error");
+    return;
+  }
+  showToast(`Deleted "${title}".`);
+  // Now and Home drop it on their next read; the open list reloads too
+  await refreshHomeState();
+  if (scope && scope.type === "project" && scope.slug === project) await loadItems();
+  else renderCurrentView();
+}
+
 function makeNowButton(project, taskId) {
   const btn = document.createElement("button");
   btn.type = "button";
@@ -3065,7 +3105,7 @@ function makeNowButton(project, taskId) {
   const label = active ? "Take out of Now" : "Do this now";
   btn.title = label;
   btn.setAttribute("aria-label", label);
-  btn.innerHTML = '<span class="material-symbols-outlined" aria-hidden="true">bolt</span>';
+  btn.innerHTML = '<span class="material-symbols-outlined" aria-hidden="true">timer</span>';
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
     toggleNow(project, taskId);
@@ -3137,7 +3177,7 @@ function renderNowTab() {
   if (!items.length) {
     const empty = document.createElement("p");
     empty.className = "now-empty";
-    empty.textContent = "Nothing in focus. Use the bolt on any task to put it here — this list is only yours.";
+    empty.textContent = "Nothing in focus. Use the stopwatch on any task to put it here — this list is only yours.";
     homeView.appendChild(empty);
     return;
   }
@@ -3586,7 +3626,7 @@ function makeItemCard(item, canEdit) {
   card.innerHTML = `<span class="item-title">${item.title || item.id}</span>${dueBit}` +
     researchLineHTML(item) + badgesRowHTML(item) + peopleRowHTML(item);
   card.addEventListener("click", () => openItem(item.id));
-  if (item.type === "task" && scope && scope.type === "project") card.appendChild(makeNowButton(scope.slug, item.id));
+  if (item.type === "task" && scope && scope.type === "project") card.appendChild(makeCardActions(scope.slug, item, canEdit));
   // only a task's owner can move it between statuses (the server refuses
   // anyone else), so only the owner's cards are draggable
   if (item.type === "task" && canEdit && item.owner === currentUser()) {
@@ -5921,7 +5961,7 @@ async function renderKanban() {
       const dueBit = task.due_date ? `<span class="card-meta">due ${task.due_date}</span>` : "";
       card.innerHTML = `${task.title || task.id}${dueBit}` + researchLineHTML(task) + badgesRowHTML(task) + peopleRowHTML(task);
       card.addEventListener("click", () => openItem(task.id));
-      if (task.type === "task" && scope && scope.type === "project") card.appendChild(makeNowButton(scope.slug, task.id));
+      if (task.type === "task" && scope && scope.type === "project") card.appendChild(makeCardActions(scope.slug, task, canEdit));
       if (canMove) {
         card.addEventListener("dragstart", (e) => {
           card.classList.add("dragging");
