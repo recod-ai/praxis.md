@@ -181,6 +181,12 @@ from .people import _member_username
 router = APIRouter()
 
 
+def _view_fields(scope: scopes.Scope, view: dict[str, set[str]]) -> dict:
+    """The scope's shared group plus the person's own pin/hide (Phase 3)."""
+    key = config._scope_key(scope.kind, scope.slug)
+    return {"group": scopes.group(scope), "pinned": key in view["pinned"], "hidden": key in view["hidden"]}
+
+
 @router.post("/api/projects")
 def create_project(req: NewScopeRequest, user: str = Depends(get_current_user)):
     if not req.name.strip():
@@ -196,6 +202,7 @@ def create_project(req: NewScopeRequest, user: str = Depends(get_current_user)):
 @router.get("/api/projects")
 def list_projects(user: str = Depends(get_current_user)):
     result = []
+    view = config.get_scope_view(user)
     for slug in config.list_projects():
         if config.is_personal_project(slug):
             continue
@@ -209,6 +216,7 @@ def list_projects(user: str = Depends(get_current_user)):
             "members": members,
             "archived": scopes.is_archived(scopes.project(slug)),
             "research": config.is_research_project(slug),
+            **_view_fields(scopes.project(slug), view),
         })
     return result
 
@@ -228,6 +236,7 @@ def create_kb(req: NewScopeRequest, user: str = Depends(get_current_user)):
 @router.get("/api/knowledge-bases")
 def list_knowledge_bases(user: str = Depends(get_current_user)):
     result = []
+    view = config.get_scope_view(user)
     for slug in config.list_knowledge_bases():
         members = scopes.members(scopes.kb(slug))
         if not scopes.can_access(scopes.kb(slug), user):
@@ -238,6 +247,7 @@ def list_knowledge_bases(user: str = Depends(get_current_user)):
             "icon": scopes.icon(scopes.kb(slug)),
             "members": members,
             "archived": scopes.is_archived(scopes.kb(slug)),
+            **_view_fields(scopes.kb(slug), view),
         })
     return result
 
@@ -266,6 +276,7 @@ def project_config(slug: str, user: str = Depends(require_project_access)):
         "open": scopes.is_open(scopes.project(slug)),
         "role": scopes.role(scopes.project(slug), user),
         "archived": scopes.is_archived(scopes.project(slug)),
+        **_view_fields(scopes.project(slug), config.get_scope_view(user)),
     }
 
 
@@ -307,6 +318,9 @@ def project_update_config(slug: str, req: ProjectConfigRequest, user: str = Depe
         raise HTTPException(400, "Name can't be empty.")
     with git_store.LOCK:
         result = {"name": scopes.set_name(scopes.project(slug), req.name.strip()), "icon": scopes.set_icon(scopes.project(slug), req.icon)}
+        if "group" in req.model_fields_set:
+            scopes.set_group(scopes.project(slug), req.group)
+        result["group"] = scopes.group(scopes.project(slug))
         git_store.commit_all(config.WORKSPACE_DIR, f"Update {slug} settings", user)
     return result
 
@@ -438,6 +452,7 @@ def kb_config(slug: str, user: str = Depends(require_kb_access)):
         "open": scopes.is_open(scopes.kb(slug)),
         "role": scopes.role(scopes.kb(slug), user),
         "archived": scopes.is_archived(scopes.kb(slug)),
+        **_view_fields(scopes.kb(slug), config.get_scope_view(user)),
     }
 
 
@@ -447,6 +462,9 @@ def kb_update_config(slug: str, req: KbConfigRequest, user: str = Depends(requir
         raise HTTPException(400, "Name can't be empty.")
     with git_store.LOCK:
         result = {"name": scopes.set_name(scopes.kb(slug), req.name.strip()), "icon": scopes.set_icon(scopes.kb(slug), req.icon)}
+        if "group" in req.model_fields_set:
+            scopes.set_group(scopes.kb(slug), req.group)
+        result["group"] = scopes.group(scopes.kb(slug))
         git_store.commit_all(config.WORKSPACE_DIR, f"Update {slug} settings", user)
     return result
 

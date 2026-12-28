@@ -126,8 +126,10 @@ No `sessionStorage` is used. localStorage keys:
 | `praxis-header-panel-pct` | number (percent) | Editor header panel width; default 25 | `static/app.js:1235-1266` |
 | `praxis.showArchived.<slug>` | `"1"` / `"0"` | Show archived statuses on the board, per scope slug (not namespaced by scope type) | `static/app.js:2270-2272, 3356-3361` |
 | `praxis_pdf_marks_open` | `"1"` / `"0"` | PDF reader highlights panel open | `static/app.js:4330, 4765-4788` |
+| `praxis.nav.collapsed` | JSON list of `"<projects|kbs>:<section>"` | Sidebar sections (Pinned, a group, Other) the person collapsed | `static/js/views/nav.js` |
 
-The key naming is inconsistent: `_`, `-` and `.` separators are all used.
+The key naming is inconsistent: `_`, `-` and `.` separators are all used. New keys follow
+`praxis.<area>.<name>` (C14); the older ones are kept so nobody loses a setting.
 
 ## 8. Keyboard shortcuts
 

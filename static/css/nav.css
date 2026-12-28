@@ -38,6 +38,21 @@
 .nav-empty { padding: 4px 10px; font-size: 12px; color: var(--on-surface-variant); font-style: italic; }
 
 .nav-archived-item { opacity: 0.65; }
+
+/* Phase 3: Pinned and per-group sections inside Projects / Note Bases */
+.nav-subsection { display: flex; flex-direction: column; }
+.nav-subsection-title {
+  display: flex; align-items: center; gap: 4px; width: 100%;
+  background: none; border: 0; cursor: pointer; text-align: left;
+  font: inherit; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--on-surface-variant); padding: 6px 6px 2px 4px; border-radius: 6px;
+}
+.nav-subsection-title:hover { color: var(--on-surface); }
+.nav-subsection-title:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent); outline: none; }
+.nav-subsection-title .material-symbols-outlined { font-size: 16px; }
+.nav-subsection-count { margin-left: auto; font-weight: 500; opacity: 0.7; }
+.nav-subsection-body { display: flex; flex-direction: column; }
+.nav-subsection-body[hidden] { display: none; }
 .nav-archived-item:hover, .nav-archived-item.active { opacity: 1; }
 
 .nav-group { display: flex; flex-direction: column; }

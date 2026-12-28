@@ -3,6 +3,7 @@
 import { escapeAttr } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { badgesRowHTML, sortByPriority } from "../core/items.js";
+import { sectionScopes } from "../core/scope.js";
 import { peopleRowHTML } from "../ui/avatars.js";
 import { openItem } from "../editor/open-item.js";
 import { selectScope } from "./nav.js";
@@ -147,8 +148,10 @@ async function renderHomeEmptyState(container, taskGroups) {
     fetch("/api/projects"),
     fetch("/api/knowledge-bases"),
   ]);
-  const projects = pRes.ok ? await pRes.json() : [];
-  const kbs = kRes.ok ? await kRes.json() : [];
+  // what the sidebar shows: not archived, not hidden by this person
+  const shown = (e) => !e.archived && !e.hidden;
+  const projects = (pRes.ok ? await pRes.json() : []).filter(shown);
+  const kbs = (kRes.ok ? await kRes.json() : []).filter(shown);
 
   const note = document.createElement("p");
   note.className = "home-empty-note";
@@ -178,8 +181,15 @@ async function renderHomeEmptyState(container, taskGroups) {
     container.appendChild(grp);
   };
 
-  makeGroup("Projects", projects, "science", (p) => selectScope("project", p.slug, "tasks"));
-  makeGroup("Note bases", kbs, "menu_book", (k) => selectScope("kb", k.slug, "knowledge"));
+  // Pinned first, then by group, as in the sidebar (sectionScopes)
+  for (const [label, list, icon, open] of [
+    ["Projects", projects, "science", (p) => selectScope("project", p.slug, "tasks")],
+    ["Note bases", kbs, "menu_book", (k) => selectScope("kb", k.slug, "knowledge")],
+  ]) {
+    for (const section of sectionScopes(list)) {
+      makeGroup(section.title ? `${label} \u00b7 ${escapeAttr(section.title)}` : label, section.items, icon, open);
+    }
+  }
 
   if (!projects.length && !kbs.length) {
     const hint = document.createElement("p");

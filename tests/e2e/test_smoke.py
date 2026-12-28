@@ -308,3 +308,44 @@ def test_s8_rendered_markdown_is_sanitized(page):
     page.wait_for_timeout(300)
     assert page.evaluate("window.__xss") is None
     assert page.errors == []
+
+
+def test_phase3_groups_pin_and_hide(page):
+    """Phase 3: groups become sidebar sections; pin and hide are per person."""
+    api = page.request
+    assert api.post("/api/login", data={"username": "smoke4"}).ok
+    slugs = {}
+    for name, group in [("P3 alpha", "PhD"), ("P3 beta", "PhD"), ("P3 gamma", "Courses"), ("P3 delta", None)]:
+        slugs[name] = api.post("/api/projects", data={"name": name}).json()["slug"]
+        body = {"name": name, "icon": "folder"} | ({"group": group} if group else {})
+        assert api.put(f"/api/projects/{slugs[name]}/config", data=body).ok
+
+    page.goto("/")
+    nav = page.locator("#nav-projects")
+    titles = nav.locator(".nav-subsection-title")
+    titles.first.wait_for()
+    names = nav.locator(".nav-subsection-title > span:nth-child(2)")
+    assert names.all_text_contents()[:3] == ["Courses", "PhD", "Other"]
+
+    # collapse PhD; it stays collapsed after a reload
+    nav.locator(".nav-subsection-title", has_text="PhD").click()
+    assert not nav.get_by_text("P3 alpha", exact=True).is_visible()
+    page.reload()
+    nav.locator(".nav-subsection-title").first.wait_for()
+    assert not nav.get_by_text("P3 alpha", exact=True).is_visible()
+
+    # pin delta and hide gamma from its settings
+    for name, button, section in [("P3 delta", "#scope-pin-btn", "Pinned"), ("P3 gamma", "#scope-hide-btn", None)]:
+        nav.locator(f".nav-gear-btn[data-slug='{slugs[name]}']").click(force=True)
+        page.locator("#scope-view-fields").wait_for()
+        page.locator(button).click()
+        page.wait_for_timeout(300)
+    assert names.first.text_content() == "Pinned"
+    assert nav.get_by_text("P3 gamma", exact=True).count() == 0
+    assert page.locator("#nav-hidden").get_by_text("P3 gamma", exact=True).is_visible()
+
+    # someone else's sidebar is untouched
+    assert api.post(f"/api/projects/{slugs['P3 gamma']}/members", data={"username": "smoke5", "role": "editor"}).ok
+    assert api.post("/api/login", data={"username": "smoke5"}).ok
+    assert next(p for p in api.get("/api/projects").json() if p["slug"] == slugs["P3 gamma"])["hidden"] is False
+    assert page.errors == []

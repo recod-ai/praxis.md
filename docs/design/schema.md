@@ -169,6 +169,29 @@ reach the toggle from in the first place, and there'd be nothing to
 declutter (it's already excluded from the sidebar and only ever surfaces
 inside Home).
 
+### Groups, pinning and hiding
+
+A project or note base can carry an optional **group** — `group: PhD` in
+its `project.yml`/`kb.yml`, free text up to 60 characters, set by a scope
+admin together with the name and icon (`PUT /api/{projects,knowledge-bases}/{slug}/config`;
+a request without `group` leaves it unchanged, `""` clears it). It is
+shared: everyone in the scope sees it under the same group.
+
+Each person can also **pin** or **hide** any scope they can open. That is
+stored in their own `users/<username>.yml`, as `pinned:` and `hidden:`
+lists of `project/<slug>` / `kb/<slug>` keys
+(`PUT /api/me/scope-view/{project|kb}/{slug}` with `pinned` and/or
+`hidden`), so it never changes what anyone else sees. Pinning removes a
+hide and hiding removes a pin.
+
+`GET /api/projects`, `GET /api/knowledge-bases` and both `…/config`
+routes return `group`, `pinned` and `hidden` on every entry. The client
+(`sectionScopes` in `static/js/core/scope.js`) orders the sidebar and
+Home as Pinned, then one section per group, then the ungrouped ones;
+hidden scopes leave both and are listed under **Hidden** at the bottom of
+the sidebar. Archived wins over hidden. Hiding changes no access, and
+tasks assigned to the person in a hidden project still show in Home.
+
 ### Deleting a project or note base
 
 Unlike archiving, **deleting** removes the scope. It's admin-only, at the
@@ -438,7 +461,8 @@ are self-edited (`PUT /api/users/me/profile`; email itself is set by
 hand-editing the profile file, not through that form — see
 `config.find_username_by_email`'s docstring) and there's no way to edit
 anyone else's. Stored one file per user, `workspace/users/<username>.yml`
-(`full_name:`, `photo:`, `email:`) — a photo is a data: URI kept small
+(`full_name:`, `photo:`, `email:`, and the person's own `pinned:`/`hidden:`
+scopes — see "Groups, pinning and hiding") — a photo is a data: URI kept small
 client-side (capped at 2MB in the upload form) rather than a
 separately-stored image file, so there's no upload directory to manage;
 still just a file, still rebuildable/inspectable like everything else. A

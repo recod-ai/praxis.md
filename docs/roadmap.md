@@ -56,7 +56,7 @@ Result: `main.py` 3,553 → 96 lines, with 44 scope routes written once instead 
 57 modules under `static/js/` (largest 404); `style.css` → 16 files under `static/css/`. Splitting `config.py`
 and moving the storage modules into packages is deferred to Phase 6.
 
-## Phase 3: organizing projects (1–2 sessions)
+## Phase 3: organizing projects — done 2026-12-28
 
 Problem: with one project per student, the sidebar and Home are one flat alphabetical list.
 
@@ -72,6 +72,14 @@ Problem: with one project per student, the sidebar and Home are one flat alphabe
 
 **Done when:** a person with 15 projects can see only the 3–4 they follow, grouped, without touching the others'
 view.
+
+Result: `group:` is set next to the name in Settings (admins; suggestions from the groups already in use).
+Sidebar and Home show Pinned, then one section per group, then "Other"; with no pins and no groups the list
+looks as before. Pin and Hide sit in a "Your sidebar" section of Settings, open to every member, guests
+included (`PUT /api/me/scope-view/{project|kb}/{slug}`); pinning unhides and hiding unpins. Hidden scopes are
+listed under "Hidden" at the bottom of the sidebar. Decision: tasks *assigned to you* in a hidden project still
+show in Home's task tabs — hiding is about following, and must not make anyone miss their own work.
+Collapsed sections live in one key, `praxis.nav.collapsed`.
 
 ## Phase 4: visual improvements (2 sessions)
 

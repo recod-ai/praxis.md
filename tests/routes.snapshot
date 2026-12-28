@@ -119,6 +119,7 @@ PUT /api/knowledge-bases/{slug}/items/{item_id}/header
 PUT /api/knowledge-bases/{slug}/items/{item_id}/owner
 PUT /api/knowledge-bases/{slug}/submodule-file
 PUT /api/me/now/order
+PUT /api/me/scope-view/{kind}/{slug}
 PUT /api/projects/{slug}/attachments/{filename}/filename
 PUT /api/projects/{slug}/attachments/{filename}/highlights/{highlight_id}
 PUT /api/projects/{slug}/attachments/{filename}/reading/bibtex

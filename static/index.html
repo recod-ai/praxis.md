@@ -136,6 +136,12 @@
         </div>
         <div id="nav-archived"></div>
       </div>
+      <div class="nav-section" id="nav-hidden-section" hidden>
+        <div class="nav-section-title">
+          <span>Hidden</span>
+        </div>
+        <div id="nav-hidden"></div>
+      </div>
     </nav>
   </aside>
 
@@ -180,6 +186,11 @@
         <div class="header-field">
           <label for="scope-name-input">Name</label>
           <input type="text" id="scope-name-input" />
+        </div>
+        <div class="header-field">
+          <label for="scope-group-input">Group</label>
+          <input type="text" id="scope-group-input" list="scope-group-options" maxlength="60" placeholder="e.g. PhD, Courses" />
+          <datalist id="scope-group-options"></datalist>
         </div>
         <div class="header-field">
           <label for="scope-icon-select">Icon</label>
@@ -227,6 +238,12 @@
         <button type="button" id="lock-project-btn" hidden>
           <span class="material-symbols-outlined icon-inline" aria-hidden="true">lock</span> Lock now
         </button>
+      </div>
+      <div id="scope-view-fields" hidden>
+        <h3 class="type-title-s" style="margin:16px 0 6px">Your sidebar</h3>
+        <p id="scope-view-text" class="type-body-m"></p>
+        <button type="button" id="scope-pin-btn" class="btn-tonal"></button>
+        <button type="button" id="scope-hide-btn" class="btn-tonal"></button>
       </div>
       <div id="scope-archive-fields" hidden>
         <h3 class="type-title-s" style="margin:16px 0 6px">Archive</h3>

@@ -69,6 +69,7 @@ class UserProfileRequest(BaseModel):
 class KbConfigRequest(BaseModel):
     name: str
     icon: str
+    group: str | None = None  # left out = unchanged; "" = no group
 
 
 class StatusEntry(BaseModel):
@@ -90,6 +91,7 @@ class WorkflowRequest(BaseModel):
 class ProjectConfigRequest(BaseModel):
     name: str
     icon: str
+    group: str | None = None  # left out = unchanged; "" = no group
 
 
 class ArchiveRequest(BaseModel):
@@ -250,3 +252,10 @@ class StatusColorRequest(BaseModel):
 
 class UnlockRequest(BaseModel):
     secret: str
+
+
+class ScopeViewRequest(BaseModel):
+    """One person's own view of a scope; a field left out is unchanged."""
+
+    pinned: bool | None = None
+    hidden: bool | None = None

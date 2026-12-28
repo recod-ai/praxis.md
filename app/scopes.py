@@ -116,6 +116,18 @@ def set_archived(scope: Scope, archived: bool) -> None:
     _update(scope, archived=True if archived else None)
 
 
+def group(scope: Scope) -> str | None:
+    """Optional free-text group ("PhD", "Courses"...) the sidebar and Home
+    sort scopes under; shared by everyone in the scope."""
+    return (read_config(scope).get("group") or "").strip() or None
+
+
+def set_group(scope: Scope, new_group: str | None) -> str | None:
+    value = (new_group or "").strip()[:60] or None
+    _update(scope, group=value)
+    return value
+
+
 # --- members and roles ---
 
 

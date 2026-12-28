@@ -25,6 +25,7 @@ from ..models import (  # noqa: F401 - moved from main.py
     FolderRenameRequest,
     MoveRequest,
     UserProfileRequest,
+    ScopeViewRequest,
     KbConfigRequest,
     StatusEntry,
     StatusesRequest,
@@ -262,6 +263,26 @@ def my_personal_project(user: str = Depends(get_current_user)):
 def me(user: str = Depends(get_current_user)):
     """Who is signed in and what the site lets them do beyond their scopes."""
     return {"user": user, "site_admin": user in settings.SITE_ADMINS}
+
+
+@router.put("/api/me/scope-view/{kind}/{slug}")
+def scope_view_set(kind: str, slug: str, req: ScopeViewRequest, user: str = Depends(get_current_user)):
+    """Pin or hide a project/note base in the signed-in person's own sidebar
+    and Home. Nobody else's view changes, and access doesn't either."""
+    if kind == "project":
+        exists = slug in config.list_projects() and not config.is_personal_project(slug)
+    elif kind == "kb":
+        exists = slug in config.list_knowledge_bases()
+    else:
+        raise HTTPException(404)
+    scope = scopes.project(slug) if kind == "project" else scopes.kb(slug)
+    if not exists or not scopes.can_access(scope, user):
+        raise HTTPException(404)
+    with git_store.LOCK:
+        view = config.set_scope_view(user, kind, slug, req.pinned, req.hidden)
+        git_store.commit_all(config.WORKSPACE_DIR, f"Update {user}'s view of {slug}", user)
+    key = config._scope_key(kind, slug)
+    return {"pinned": key in view["pinned"], "hidden": key in view["hidden"]}
 
 
 @router.get("/api/me/now")

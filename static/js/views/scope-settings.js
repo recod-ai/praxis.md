@@ -15,6 +15,12 @@ const membersList = document.getElementById("members-list");
 const scopeSettingsFields = document.getElementById("scope-settings-fields");
 const scopeNameInput = document.getElementById("scope-name-input");
 const scopeIconSelect = document.getElementById("scope-icon-select");
+const scopeGroupInput = document.getElementById("scope-group-input");
+const scopeGroupOptions = document.getElementById("scope-group-options");
+const scopeViewFields = document.getElementById("scope-view-fields");
+const scopeViewText = document.getElementById("scope-view-text");
+const scopePinBtn = document.getElementById("scope-pin-btn");
+const scopeHideBtn = document.getElementById("scope-hide-btn");
 const scopeIconPreview = document.getElementById("scope-icon-preview");
 const scopeNameSaveBtn = document.getElementById("scope-name-save");
 export const scopeEncryptionFields = document.getElementById("scope-encryption-fields");
@@ -172,6 +178,8 @@ export async function renderMembers() {
     scopeNameInput.value = data.name;
     scopeIconSelect.value = data.icon;
     scopeIconPreview.textContent = data.icon;
+    scopeGroupInput.value = data.group || "";
+    fillGroupOptions();
   }
 
   scopeStatusesFields.hidden = state.scope.type !== "project";
@@ -190,6 +198,7 @@ export async function renderMembers() {
     scopeEncryptionFields.hidden = true;
   }
 
+  renderViewSection(data);
   renderArchiveSection(data, isAdmin);
   renderDeleteSection(data, isAdmin);
 
@@ -265,6 +274,46 @@ function renderArchiveSection(data, isAdmin) {
     archiveStatusText.textContent = `Archiving moves this ${label} to "Archived" at the bottom of the sidebar and stops its tasks showing up in Home. Nothing is deleted, and it can be unarchived any time.`;
     archiveToggleBtn.innerHTML = '<span class="material-symbols-outlined icon-inline" aria-hidden="true">archive</span> Archive this ' + label;
   }
+}
+
+// Groups already in use, offered as suggestions so "PhD" and "phd" don't
+// both end up in the sidebar.
+async function fillGroupOptions() {
+  const [p, k] = await Promise.all([fetch("/api/projects"), fetch("/api/knowledge-bases")]);
+  const all = [...(p.ok ? await p.json() : []), ...(k.ok ? await k.json() : [])];
+  const groups = [...new Set(all.map((e) => e.group).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  scopeGroupOptions.innerHTML = groups.map((g) => `<option value="${escapeAttr(g)}"></option>`).join("");
+}
+
+// Pin / hide: this person's own sidebar and Home only (Phase 3). Open to
+// every member, guests included; archived scopes already sit apart.
+function renderViewSection(data) {
+  scopeViewFields.hidden = !!data.archived || !!data.personal;
+  if (scopeViewFields.hidden) return;
+  const label = state.scope.type === "kb" ? "note base" : "project";
+  scopeViewText.textContent = data.hidden
+    ? `You hid this ${label}: it is under "Hidden" at the bottom of your sidebar and left out of your Home. Nobody else's view changes.`
+    : data.pinned
+      ? `Pinned: this ${label} is at the top of your sidebar. Only you see it pinned.`
+      : `Pin it to keep it at the top of your sidebar, or hide it if you don't follow it. Only your own view changes.`;
+  scopePinBtn.innerHTML = `<span class="material-symbols-outlined icon-inline" aria-hidden="true">keep</span> ${data.pinned ? "Unpin" : "Pin"}`;
+  scopeHideBtn.innerHTML = `<span class="material-symbols-outlined icon-inline" aria-hidden="true">${data.hidden ? "visibility" : "visibility_off"}</span> ${data.hidden ? "Show again" : "Hide"}`;
+}
+
+async function setScopeView(change) {
+  const kind = state.scope.type === "kb" ? "kb" : "project";
+  const res = await fetch(`/api/me/scope-view/${kind}/${encodeURIComponent(state.scope.slug)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(change),
+  });
+  if (!res.ok) {
+    showToast((await res.json().catch(() => ({}))).detail || "Could not update your sidebar.", "error");
+    return;
+  }
+  Object.assign(state.scopeConfig, await res.json());
+  renderViewSection(state.scopeConfig);
+  await refreshNavLists();
 }
 
 // Deleting the whole project/note base — admin-only, confirmed by typing its
@@ -384,13 +433,16 @@ export function init() {
     }
   });
 
+  scopePinBtn.addEventListener("click", () => setScopeView({ pinned: !state.scopeConfig.pinned }));
+  scopeHideBtn.addEventListener("click", () => setScopeView({ hidden: !state.scopeConfig.hidden }));
+
   scopeNameSaveBtn.addEventListener("click", async () => {
     const name = scopeNameInput.value.trim();
     if (!name || !state.scope) return;
     const r = await fetch(scopeConfigUrl(), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, icon: scopeIconSelect.value }),
+      body: JSON.stringify({ name, icon: scopeIconSelect.value, group: scopeGroupInput.value.trim() }),
     });
     if (r.ok) {
       const updated = await r.json();

@@ -552,10 +552,45 @@ def get_user_profile(username: str) -> dict:
 
 def set_user_profile(username: str, full_name: str | None, photo: str | None) -> dict:
     USERS_DIR.mkdir(parents=True, exist_ok=True)
-    existing_email = get_user_profile(username).get("email")
-    profile = {"full_name": full_name, "photo": photo, "email": existing_email}
+    # keeps every other key (email, pinned, hidden) as it is
+    profile = {**get_user_profile(username), "full_name": full_name, "photo": photo}
     (USERS_DIR / f"{username}.yml").write_text(yaml.safe_dump(profile, sort_keys=False), encoding="utf-8")
     return profile
+
+
+def _scope_key(kind: str, slug: str) -> str:
+    return f"{kind}/{slug}"
+
+
+def get_scope_view(username: str) -> dict[str, set[str]]:
+    """The person's own pinned and hidden scopes, as "project/<slug>" and
+    "kb/<slug>" keys. Per person: it never changes what others see."""
+    profile = get_user_profile(username)
+    return {k: set(profile.get(k) or []) for k in ("pinned", "hidden")}
+
+
+def set_scope_view(username: str, kind: str, slug: str, pinned: bool | None, hidden: bool | None) -> dict[str, set[str]]:
+    """Pins/unpins and hides/unhides one scope for one person. Pinning and
+    hiding exclude each other: pinning unhides, hiding unpins."""
+    key = _scope_key(kind, slug)
+    view = get_scope_view(username)
+    if pinned is not None:
+        (view["pinned"].add if pinned else view["pinned"].discard)(key)
+        if pinned:
+            view["hidden"].discard(key)
+    if hidden is not None:
+        (view["hidden"].add if hidden else view["hidden"].discard)(key)
+        if hidden:
+            view["pinned"].discard(key)
+    USERS_DIR.mkdir(parents=True, exist_ok=True)
+    profile = get_user_profile(username)
+    for k in ("pinned", "hidden"):
+        if view[k]:
+            profile[k] = sorted(view[k])
+        else:
+            profile.pop(k, None)
+    (USERS_DIR / f"{username}.yml").write_text(yaml.safe_dump(profile, sort_keys=False), encoding="utf-8")
+    return view
 
 
 def link_user_email(username: str, email: str) -> dict:
