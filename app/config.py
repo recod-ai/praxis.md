@@ -1,21 +1,12 @@
-import os
 import re
 from pathlib import Path
 
 import yaml
-from dotenv import load_dotenv
 
-APP_DIR = Path(__file__).resolve().parent.parent
+from . import settings
 
-# .env holds real secrets (GOOGLE_CLIENT_SECRET, PRAXIS_SESSION_SECRET, ...)
-# for a real deployment — it's gitignored, never committed; see .env.example
-# for the full list of variables it can set. A missing .env (the common
-# case for local dev) is a no-op, not an error. This has to run before
-# anything below (or in any other module) reads os.environ, so config.py
-# — imported first, ahead of everything else — is where it happens.
-load_dotenv(APP_DIR / ".env")
-
-WORKSPACE_DIR = Path(os.environ.get("PRAXIS_WORKSPACE_DIR", APP_DIR / "workspace")).resolve()
+APP_DIR = settings.APP_DIR
+WORKSPACE_DIR = settings.WORKSPACE_DIR
 
 # Editable/git-versioned like everything else under WORKSPACE_DIR — not the
 # app's own source tree, so an edit made through the app (see main.py's
@@ -102,7 +93,7 @@ SUBMODULES_REGISTRY_FILENAME = ".submodules.yml"
 DEFAULT_FOLDER_TYPE = "normal"
 VALID_FOLDER_TYPES = ("normal", "submodule")
 
-MAX_UPLOAD_BYTES = int(os.environ.get("PRAXIS_MAX_UPLOAD_MB", "25")) * 1024 * 1024
+MAX_UPLOAD_BYTES = settings.MAX_UPLOAD_MB * 1024 * 1024
 # Read-only attachments only (main.py never parses these) — a deliberately
 # short allowlist, not a general file-upload feature.
 ALLOWED_ATTACHMENT_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}

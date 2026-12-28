@@ -24,7 +24,6 @@ latency on every seal/unseal.
 """
 
 import io
-import os
 import secrets
 import shutil
 import tarfile
@@ -36,7 +35,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-from . import config
+from . import config, settings
 
 VAULT_FILENAME = "vault.enc"
 KEY_LEN = 32
@@ -48,9 +47,9 @@ SCRYPT_N = 2**14
 SCRYPT_R = 8
 SCRYPT_P = 1
 
-IDLE_TIMEOUT_SECONDS = int(os.environ.get("PRAXIS_PROJECT_IDLE_TIMEOUT", str(30 * 60)))
+IDLE_TIMEOUT_SECONDS = settings.PROJECT_IDLE_TIMEOUT
 
-_SCRATCH_ROOT = Path(os.environ.get("PRAXIS_SCRATCH_DIR", "/dev/shm/praxis" if Path("/dev/shm").is_dir() else ""))
+_SCRATCH_ROOT = settings.SCRATCH_DIR
 if not _SCRATCH_ROOT.parts:
     import tempfile
 

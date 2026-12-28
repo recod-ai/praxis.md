@@ -30,24 +30,24 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import forgejo
+from . import forgejo, settings
 from .archeion_mirror import ADMIN_PASSWORD, ADMIN_USERNAME, ARCHEION_URL
 
-SUBMODULES_ORG = os.environ.get("PRAXIS_SUBMODULES_ORG", "")
+SUBMODULES_ORG = settings.SUBMODULES_ORG
 # ARCHEION_URL is reused for server-side API calls and for the initial,
 # admin-authenticated clone/push during conversion — but it's routed over
 # the deployment's internal Docker network (e.g. http://forgejo:3000),
 # unreachable from a student's own machine. PUBLIC_URL is the externally
 # reachable address of that same Forgejo, used only for the clone URL
 # actually shown to a student (public_clone_url) — never for an API call.
-PUBLIC_URL = os.environ.get("PRAXIS_SUBMODULES_PUBLIC_URL", "").rstrip("/")
+PUBLIC_URL = settings.SUBMODULES_PUBLIC_URL
 # Forgejo's own SSH port as seen from a student's machine (the container
 # publishes 22 on a different host port, see the forgejo role) — only used to
 # write the ssh:// clone URL shown next to the https one.
-SSH_PORT = os.environ.get("PRAXIS_SUBMODULES_SSH_PORT", "22").strip() or "22"
+SSH_PORT = settings.SUBMODULES_SSH_PORT
 # how long a fetched checkout is trusted before the next listing asks the
 # remote again — pushes made straight to Forgejo show up within this window
-SYNC_INTERVAL_SECONDS = float(os.environ.get("PRAXIS_SUBMODULES_SYNC_SECONDS", "15"))
+SYNC_INTERVAL_SECONDS = settings.SUBMODULES_SYNC_SECONDS
 
 
 class SubmoduleError(Exception):

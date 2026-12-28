@@ -24,22 +24,21 @@ this also has to behave when archeion isn't configured at all (the env vars
 below unset) or is temporarily unreachable.
 """
 
-import os
 import shutil
 from pathlib import Path
 
 import git
 import httpx
 
-from . import forgejo
+from . import forgejo, settings
 
-ARCHEION_URL = os.environ.get("PRAXIS_ARCHEION_URL", "").rstrip("/")
-ARCHEION_ORG = os.environ.get("PRAXIS_ARCHEION_ORG", "")
-BOT_USERNAME = os.environ.get("PRAXIS_ARCHEION_BOT_USERNAME", "")
-BOT_PASSWORD = os.environ.get("PRAXIS_ARCHEION_BOT_PASSWORD", "")
-ADMIN_USERNAME = os.environ.get("PRAXIS_ARCHEION_ADMIN_USERNAME", "")
-ADMIN_PASSWORD = os.environ.get("PRAXIS_ARCHEION_ADMIN_PASSWORD", "")
-MIRRORS_DIR = Path(os.environ.get("PRAXIS_ARCHEION_MIRRORS_DIR", "/data/archeion-mirrors"))
+ARCHEION_URL = settings.ARCHEION_URL
+ARCHEION_ORG = settings.ARCHEION_ORG
+BOT_USERNAME = settings.ARCHEION_BOT_USERNAME
+BOT_PASSWORD = settings.ARCHEION_BOT_PASSWORD
+ADMIN_USERNAME = settings.ARCHEION_ADMIN_USERNAME
+ADMIN_PASSWORD = settings.ARCHEION_ADMIN_PASSWORD
+MIRRORS_DIR = settings.ARCHEION_MIRRORS_DIR
 
 
 def kb_repo_name(kb_slug: str) -> str:

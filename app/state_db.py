@@ -14,14 +14,12 @@ mirrors on purpose, so it stays private to the people involved.
 """
 
 import datetime
-import os
 import sqlite3
 import threading
-from pathlib import Path
 
-from . import config
+from . import settings
 
-DB_PATH = Path(os.environ.get("PRAXIS_STATE_DB") or config.WORKSPACE_DIR.parent / "state.db")
+DB_PATH = settings.STATE_DB
 
 NOW_SOFT_LIMIT = 3
 NOW_HARD_LIMIT = 20

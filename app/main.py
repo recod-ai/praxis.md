@@ -3,7 +3,6 @@ import datetime
 import json
 import logging
 import mimetypes
-import os
 import re
 import secrets
 import shutil
@@ -24,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import archeion_mirror, bib, config, events, git_store, highlights, index, state_db, storage, submodules, vault
+from . import archeion_mirror, bib, config, events, settings, git_store, highlights, index, state_db, storage, submodules, vault
 from .permissions import check_body_save, check_folder_write, check_header_save
 
 
@@ -70,7 +69,7 @@ app = FastAPI(title="praxis.md", lifespan=lifespan)
 # what signs the session cookie.
 app.add_middleware(
     SessionMiddleware,
-    secret_key=os.environ.get("PRAXIS_SESSION_SECRET", "dev-only-insecure-secret"),
+    secret_key=settings.SESSION_SECRET,
     same_site="lax",
 )
 
@@ -1899,7 +1898,7 @@ def _restore_item(scope_dir: Path, item_id: str, sha: str, acting_user: str) -> 
 # Membership (config.py's members: lists) still decides what that account
 # can actually *see* — a fresh one starts in zero projects/note bases.
 
-AUTH_MODE = os.environ.get("PRAXIS_AUTH_MODE", "dev")
+AUTH_MODE = settings.AUTH_MODE
 
 oauth = None
 if AUTH_MODE == "oidc":
@@ -1908,9 +1907,9 @@ if AUTH_MODE == "oidc":
     oauth = OAuth()
     oauth.register(
         name="oidc",
-        server_metadata_url=os.environ["PRAXIS_OIDC_DISCOVERY_URL"],
-        client_id=os.environ["PRAXIS_OIDC_CLIENT_ID"],
-        client_secret=os.environ["PRAXIS_OIDC_CLIENT_SECRET"],
+        server_metadata_url=settings.required("PRAXIS_OIDC_DISCOVERY_URL"),
+        client_id=settings.required("PRAXIS_OIDC_CLIENT_ID"),
+        client_secret=settings.required("PRAXIS_OIDC_CLIENT_SECRET"),
         client_kwargs={"scope": "openid email profile", "code_challenge_method": "S256"},
     )
 
@@ -1944,8 +1943,8 @@ def _metroon_directory() -> list[dict]:
     (empty if there never was one). Empty, not an error, if metroon isn't
     configured (dev mode, or PRAXIS_METROON_URL/PRAXIS_INTERNAL_SYNC_SECRET
     unset)."""
-    metroon_url = os.environ.get("PRAXIS_METROON_URL", "")
-    secret = os.environ.get("PRAXIS_INTERNAL_SYNC_SECRET", "")
+    metroon_url = settings.METROON_URL
+    secret = settings.INTERNAL_SYNC_SECRET
     if not metroon_url or not secret:
         return []
     now = time.monotonic()
@@ -2014,7 +2013,7 @@ def auth_config():
     # frontend where to send someone instead of showing its own fields.
     # PRAXIS_METROON_PUBLIC_URL is the browser-reachable one (unlike
     # PRAXIS_METROON_URL, used server-to-server by /api/directory above).
-    metroon_url = os.environ.get("PRAXIS_METROON_PUBLIC_URL", "")
+    metroon_url = settings.METROON_PUBLIC_URL
     return {
         "mode": AUTH_MODE,
         "metroon_profile_url": f"{metroon_url}/profile" if AUTH_MODE == "oidc" and metroon_url else None,
@@ -2122,7 +2121,7 @@ class ProfileSyncRequest(BaseModel):
 # creates one, only updates an account that's already a project/kb member.
 @app.post("/api/internal/profile-sync")
 def sync_profile_from_metroon(req: ProfileSyncRequest, request: Request):
-    secret = os.environ.get("PRAXIS_INTERNAL_SYNC_SECRET", "")
+    secret = settings.INTERNAL_SYNC_SECRET
     if not secret or request.headers.get("x-internal-secret") != secret:
         raise HTTPException(401)
     username = config.find_username_by_email(req.email)
