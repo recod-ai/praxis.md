@@ -25,7 +25,7 @@ from .api import (
     scope_submodules,
     templates,
 )
-from .domain.mirror import _backfill_archeion_mirrors, _mirror_project_to_archeion
+from .domain.mirror import _backfill_archeion_mirrors, _mirror_project_to_archeion, _sync_all_archeion_collaborators
 from .domain.scope_admin import _migrate_personal_project_statuses, _migrate_projects_to_research
 
 
@@ -37,6 +37,20 @@ async def _idle_sweep_loop() -> None:
         await asyncio.sleep(60)
         with git_store.LOCK:
             vault.sweep_idle(on_before_wipe=git_store.forget_repo)
+
+
+COLLABORATOR_SYNC_SECONDS = 15 * 60
+
+
+async def _collaborator_sync_loop() -> None:
+    """Give archeion mirror access to members who created their archeion
+    account since the last run (see _sync_all_archeion_collaborators)."""
+    while True:
+        await asyncio.sleep(COLLABORATOR_SYNC_SECONDS)
+        try:
+            await asyncio.get_running_loop().run_in_executor(None, _sync_all_archeion_collaborators)
+        except Exception as err:  # best-effort, like the rest of the mirror; never kill the loop
+            print(f"archeion mirror: periodic collaborator sync failed: {err}")
 
 
 def _migrate_open_flag() -> None:
@@ -53,6 +67,7 @@ async def lifespan(app: FastAPI):
     config.ensure_default_templates()  # seed workspace/templates/ once — see its docstring
     index.rebuild_all()  # the index is a cache — always rebuilt fresh from the files at startup
     sweep_task = asyncio.create_task(_idle_sweep_loop())
+    collaborator_task = asyncio.create_task(_collaborator_sync_loop())
     _migrate_personal_project_statuses()
     _migrate_open_flag()
     migrated = _migrate_projects_to_research()
@@ -61,6 +76,7 @@ async def lifespan(app: FastAPI):
         asyncio.get_running_loop().run_in_executor(None, _mirror_project_to_archeion, slug, "praxis", "Adopt the research workflow")
     yield
     sweep_task.cancel()
+    collaborator_task.cancel()
     with git_store.LOCK:
         vault.lock_all(on_before_wipe=git_store.forget_repo)  # don't leave any project decrypted on disk across a restart
 

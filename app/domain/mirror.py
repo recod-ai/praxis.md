@@ -52,3 +52,14 @@ def _backfill_archeion_mirrors() -> None:
     for slug in config.list_knowledge_bases():
         _mirror_kb_to_archeion(slug, "praxis", "Sync mirror")
         _sync_kb_collaborators_to_archeion(slug)
+
+
+def _sync_all_archeion_collaborators() -> None:
+    """Re-applies every scope's members as mirror collaborators. Run
+    periodically: an archeion account only exists after the person's first
+    login there, so a member who logs in later gets access on the next run
+    instead of waiting for a restart or a members change."""
+    for slug in config.list_projects():
+        _sync_project_collaborators_to_archeion(slug)  # skips encrypted projects itself
+    for slug in config.list_knowledge_bases():
+        _sync_kb_collaborators_to_archeion(slug)

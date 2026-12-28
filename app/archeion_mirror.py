@@ -40,6 +40,10 @@ ADMIN_USERNAME = settings.ARCHEION_ADMIN_USERNAME
 ADMIN_PASSWORD = settings.ARCHEION_ADMIN_PASSWORD
 MIRRORS_DIR = settings.ARCHEION_MIRRORS_DIR
 
+# Logins already reported as having no archeion account, so the periodic
+# collaborator resync doesn't repeat the same line every few minutes.
+_NO_ACCOUNT_REPORTED: set[str] = set()
+
 
 def kb_repo_name(kb_slug: str) -> str:
     """Note bases share the org with projects, so their repo names are
@@ -149,12 +153,22 @@ def sync_collaborators(slug: str, name: str, members: list[str], get_email) -> N
         current = {c["login"] for c in res.json()} - {BOT_USERNAME}
 
         # one at a time, each on its own: a member with no archeion account
-        # yet (404) must not stop everyone else from getting access
+        # yet must not stop everyone else from getting access
         for login in sorted(target - current):
             try:
-                _admin_api(
+                res = _admin_api(
                     "PUT", f"/repos/{ARCHEION_ORG}/{slug}/collaborators/{login}", json={"permission": "read"}
-                ).raise_for_status()
+                )
+                if res.status_code in (404, 422):
+                    # Forgejo answers 422 "user does not exist": the account is
+                    # only created on the person's first archeion login. Not an
+                    # error; the periodic resync adds them once it exists.
+                    if login not in _NO_ACCOUNT_REPORTED:
+                        _NO_ACCOUNT_REPORTED.add(login)
+                        print(f"archeion mirror: {login} has no archeion account yet; access is granted once they log in")
+                    continue
+                res.raise_for_status()
+                _NO_ACCOUNT_REPORTED.discard(login)
             except httpx.HTTPError as err:
                 print(f"archeion mirror: couldn't add {login} to {slug}: {err}")
         for login in sorted(current - target):
