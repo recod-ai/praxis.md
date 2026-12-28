@@ -121,7 +121,8 @@ Each step is one commit, keeps the full test suite green and does not change beh
 | 5. Helpers to `domain/`, models to `models.py` | done | `87b37ae` |
 | 6. Routers in `api/` | done; 88 duplicated routes became 44 written once | `8555876`, `3a0f43e` |
 | 7. Split `config.py`, `store/`, `integrations/` | deferred, see below | — |
-| 8–12. Frontend and CSS | next | — |
+| 8. `app.js` as an ES module | done; strict mode needed no change (scope analysis found no implicit globals, no top-level `this`) | this commit |
+| 9–12. Frontend modules and CSS | next | — |
 
 Result on the backend: `main.py` went from 3,553 to 96 lines; the largest module is now `config.py`
 (661 lines), then `bib.py` (615). Two C6 mirror gaps closed as a side effect.
