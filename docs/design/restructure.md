@@ -1,6 +1,6 @@
 # Restructuring the code into modules
 
-Status: plan, 2026-12-27. Part of [roadmap.md](../roadmap.md) (Phase 2).
+Status: backend done (steps 1–6), frontend next. Updated 2026-12-27. Part of [roadmap.md](../roadmap.md) (Phase 2).
 
 Goal: no file holds unrelated concerns, and each piece of logic exists once. Behavior and URLs do not change;
 the old client keeps working against every intermediate commit.
@@ -109,6 +109,30 @@ The 30 `// ---` sections of `app.js` map almost one to one onto these files.
 ## Order of work
 
 Each step is one commit, keeps the full test suite green and does not change behavior.
+
+### Progress
+
+| Step | State | Commit |
+|---|---|---|
+| 1. Route snapshot | done (reads the OpenAPI schema) | `15d8515`, `8555876` |
+| 2. Browser smoke test | done (`PRAXIS_E2E=1`) | `15d8515` |
+| 3. `settings.py` | done, fixes C7 | `a709b12` |
+| 4. `scopes.py` | done | `c75d4dc` |
+| 5. Helpers to `domain/`, models to `models.py` | done | `87b37ae` |
+| 6. Routers in `api/` | done; 88 duplicated routes became 44 written once | `8555876`, `3a0f43e` |
+| 7. Split `config.py`, `store/`, `integrations/` | deferred, see below | — |
+| 8–12. Frontend and CSS | next | — |
+
+Result on the backend: `main.py` went from 3,553 to 96 lines; the largest module is now `config.py`
+(661 lines), then `bib.py` (615). Two C6 mirror gaps closed as a side effect.
+
+Step 7 is deferred: `config.py` is now cohesive (paths, project-only settings, folder and attachment
+indexes, users, templates) and close to the size limit, and moving `storage`, `git_store`, `index`,
+`state_db`, `vault` and the integrations into packages would touch most imports and the tests' monkeypatches
+for little gain. Revisit when Phase 6 (data model) changes those modules anyway.
+
+Names kept from `main.py` still start with `_` (`_create_item`, …). Dropping the prefix is a later cosmetic
+pass, once nothing else is moving.
 
 **Safety nets first (0.5 session)**
 1. Route snapshot test: the set of (method, path) pairs in `app.routes` is written to
