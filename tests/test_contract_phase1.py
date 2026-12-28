@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, main
+from app import config, main, scopes
 
 PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
@@ -64,7 +64,7 @@ def test_creator_is_the_projects_admin():
     client = _login("ct-owen")
     with client:
         slug = _plain_project(client, "CT creator")
-        assert config.get_member_roles(slug) == {"ct-owen": "admin"}
+        assert scopes.member_roles(scopes.project(slug)) == {"ct-owen": "admin"}
 
 
 def test_item_from_a_shipped_template():

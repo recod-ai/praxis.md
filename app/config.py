@@ -280,103 +280,6 @@ def set_status_color(slug: str, status: str, color: str) -> dict[str, str]:
     return colors
 
 
-def get_member_roles(slug: str) -> dict[str, str]:
-    """`members:` is a mapping of username -> role (admin | editor | guest).
-    Empty/missing means "open to anyone" — see get_members/get_role for what
-    that implies for access and role checks."""
-    return dict(read_project_config(slug).get("members") or {})
-
-
-def get_members(slug: str) -> list[str]:
-    """Empty list means "open to anyone" — see docs/design/schema.md#permissions
-    for why this isn't real access control yet (no authentication behind the
-    acting username)."""
-    return list(get_member_roles(slug).keys())
-
-
-def get_role(slug: str, username: str) -> str:
-    """A member's role. If the project has no members configured at all, it's
-    open to anyone — everyone acts as `admin` in that case (same
-    permissive-when-unset pattern as membership itself: an open project can't
-    be locked out of getting its first real admin, and `admin` already
-    implies full edit rights, so this also preserves the old "open project,
-    anyone can edit" behavior)."""
-    roles = get_member_roles(slug)
-    if not roles:
-        return "admin"
-    return roles.get(username, DEFAULT_ROLE)
-
-
-def is_admin(slug: str, username: str) -> bool:
-    return get_role(slug, username) == "admin"
-
-
-def can_edit(slug: str, username: str) -> bool:
-    return get_role(slug, username) in ("admin", "editor")
-
-
-def get_project_name(slug: str) -> str:
-    """The editable display name — falls back to the slug (the directory
-    name) until someone sets one explicitly, same as a note base's."""
-    return read_project_config(slug).get("name") or slug
-
-
-def get_project_icon(slug: str) -> str:
-    return read_project_config(slug).get("icon") or DEFAULT_PROJECT_ICON
-
-
-def is_project_archived(slug: str) -> bool:
-    """An archived project stays exactly as it is — still openable, still
-    editable by anyone who could before — just moved out of the sidebar's
-    main Projects list into its own Archived section (main.py's list_projects,
-    static/app.js's nav), and skipped by Home's my_tasks so its tasks stop
-    showing up there. Nothing about access or content changes; unarchiving
-    just flips this back."""
-    return bool(read_project_config(slug).get("archived"))
-
-
-def set_project_archived(slug: str, archived: bool) -> None:
-    cfg = read_project_config(slug)
-    if archived:
-        cfg["archived"] = True
-    else:
-        cfg.pop("archived", None)
-    _write_project_config(slug, cfg)
-
-
-def set_project_name(slug: str, name: str) -> str:
-    cfg = read_project_config(slug)
-    cfg["name"] = name
-    _write_project_config(slug, cfg)
-    return name
-
-
-def set_project_icon(slug: str, icon: str) -> str:
-    cfg = read_project_config(slug)
-    cfg["icon"] = icon
-    _write_project_config(slug, cfg)
-    return icon
-
-
-def set_member_role(slug: str, username: str, role: str) -> dict[str, str]:
-    if role not in VALID_ROLES:
-        raise ValueError(f"Invalid role: {role!r} (must be one of {VALID_ROLES})")
-    cfg = read_project_config(slug)
-    roles = dict(cfg.get("members") or {})
-    roles[username] = role
-    cfg["members"] = roles
-    _write_project_config(slug, cfg)
-    return roles
-
-
-def remove_member(slug: str, username: str) -> dict[str, str]:
-    cfg = read_project_config(slug)
-    roles = {u: r for u, r in (cfg.get("members") or {}).items() if u != username}
-    cfg["members"] = roles
-    _write_project_config(slug, cfg)
-    return roles
-
-
 def _write_project_config(slug: str, cfg: dict) -> None:
     path = project_dir(slug) / "project.yml"
     path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
@@ -600,13 +503,8 @@ def create_kb(name: str, owner: str, icon: str | None = None) -> str:
     return slug
 
 
-# --- note base (standalone knowledge base) settings: name + members/roles —
-# a kb.yml next to a project's project.yml, same shape and same
-# permissive-when-unset philosophy (an empty/missing members list means
-# "open to anyone", same as a project with no members configured — see
-# get_role above for why that's deliberate, not a gap). This used to be the
-# *only* policy a standalone knowledge base had (no way to configure
-# members at all); now it's just the default state of a real one. ---
+# --- note base settings file (kb.yml). The settings both kinds share (name, icon,
+# archived, members) are read and written through app/scopes.py. ---
 
 
 def read_kb_config(slug: str) -> dict:
@@ -614,87 +512,6 @@ def read_kb_config(slug: str) -> dict:
     if path.exists():
         return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     return {}
-
-
-def get_kb_name(slug: str) -> str:
-    """The editable display name shown in the UI — falls back to the slug
-    itself (the directory name) until someone sets one explicitly."""
-    return read_kb_config(slug).get("name") or slug
-
-
-def get_kb_icon(slug: str) -> str:
-    return read_kb_config(slug).get("icon") or DEFAULT_KB_ICON
-
-
-def is_kb_archived(slug: str) -> bool:
-    """See is_project_archived — same "moved to the sidebar's Archived
-    section, otherwise unchanged" meaning."""
-    return bool(read_kb_config(slug).get("archived"))
-
-
-def set_kb_archived(slug: str, archived: bool) -> None:
-    cfg = read_kb_config(slug)
-    if archived:
-        cfg["archived"] = True
-    else:
-        cfg.pop("archived", None)
-    _write_kb_config(slug, cfg)
-
-
-def get_kb_member_roles(slug: str) -> dict[str, str]:
-    return dict(read_kb_config(slug).get("members") or {})
-
-
-def get_kb_members(slug: str) -> list[str]:
-    return list(get_kb_member_roles(slug).keys())
-
-
-def get_kb_role(slug: str, username: str) -> str:
-    roles = get_kb_member_roles(slug)
-    if not roles:
-        return "admin"
-    return roles.get(username, DEFAULT_ROLE)
-
-
-def is_kb_admin(slug: str, username: str) -> bool:
-    return get_kb_role(slug, username) == "admin"
-
-
-def can_edit_kb(slug: str, username: str) -> bool:
-    return get_kb_role(slug, username) in ("admin", "editor")
-
-
-def set_kb_name(slug: str, name: str) -> str:
-    cfg = read_kb_config(slug)
-    cfg["name"] = name
-    _write_kb_config(slug, cfg)
-    return name
-
-
-def set_kb_icon(slug: str, icon: str) -> str:
-    cfg = read_kb_config(slug)
-    cfg["icon"] = icon
-    _write_kb_config(slug, cfg)
-    return icon
-
-
-def set_kb_member_role(slug: str, username: str, role: str) -> dict[str, str]:
-    if role not in VALID_ROLES:
-        raise ValueError(f"Invalid role: {role!r} (must be one of {VALID_ROLES})")
-    cfg = read_kb_config(slug)
-    roles = dict(cfg.get("members") or {})
-    roles[username] = role
-    cfg["members"] = roles
-    _write_kb_config(slug, cfg)
-    return roles
-
-
-def remove_kb_member(slug: str, username: str) -> dict[str, str]:
-    cfg = read_kb_config(slug)
-    roles = {u: r for u, r in (cfg.get("members") or {}).items() if u != username}
-    cfg["members"] = roles
-    _write_kb_config(slug, cfg)
-    return roles
 
 
 def _write_kb_config(slug: str, cfg: dict) -> None:
@@ -713,9 +530,9 @@ def list_known_users() -> list[str]:
     up as a person (assignee, tag-chip, etc.) elsewhere."""
     users: set[str] = set()
     for slug in list_projects():
-        users.update(get_members(slug))
+        users.update((read_project_config(slug).get("members") or {}).keys())
     for slug in list_knowledge_bases():
-        users.update(get_kb_members(slug))
+        users.update((read_kb_config(slug).get("members") or {}).keys())
     if USERS_DIR.exists():
         users.update(p.stem for p in USERS_DIR.iterdir() if p.suffix == ".yml")
     return sorted(users)

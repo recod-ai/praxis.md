@@ -23,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import archeion_mirror, bib, config, events, settings, git_store, highlights, index, state_db, storage, submodules, vault
+from . import archeion_mirror, bib, config, events, scopes, settings, git_store, highlights, index, state_db, storage, submodules, vault
 from .permissions import check_body_save, check_folder_write, check_header_save
 
 
@@ -239,20 +239,20 @@ def get_current_user(request: Request) -> str:
 def require_project_access(slug: str, user: str = Depends(get_current_user)) -> str:
     if slug not in config.list_projects():
         raise HTTPException(404, "Project not found")
-    members = config.get_members(slug)
+    members = scopes.members(scopes.project(slug))
     if members and user not in members:
         raise HTTPException(403, f"'{user}' is not a member of project '{slug}'")
     return user
 
 
 def require_project_admin(slug: str, user: str = Depends(require_project_access)) -> str:
-    if not config.is_admin(slug, user):
+    if not scopes.is_admin(scopes.project(slug), user):
         raise HTTPException(403, f"'{user}' is not an admin of project '{slug}'")
     return user
 
 
 def require_project_editor(slug: str, user: str = Depends(require_project_access)) -> str:
-    if not config.can_edit(slug, user):
+    if not scopes.can_edit(scopes.project(slug), user):
         raise HTTPException(403, f"'{user}' has guest (read-only) access to project '{slug}'")
     return user
 
@@ -260,20 +260,20 @@ def require_project_editor(slug: str, user: str = Depends(require_project_access
 def require_kb_access(slug: str, user: str = Depends(get_current_user)) -> str:
     if slug not in config.list_knowledge_bases():
         raise HTTPException(404, "Note base not found")
-    members = config.get_kb_members(slug)
+    members = scopes.members(scopes.kb(slug))
     if members and user not in members:
         raise HTTPException(403, f"'{user}' is not a member of note base '{slug}'")
     return user
 
 
 def require_kb_admin(slug: str, user: str = Depends(require_kb_access)) -> str:
-    if not config.is_kb_admin(slug, user):
+    if not scopes.is_admin(scopes.kb(slug), user):
         raise HTTPException(403, f"'{user}' is not an admin of note base '{slug}'")
     return user
 
 
 def require_kb_editor(slug: str, user: str = Depends(require_kb_access)) -> str:
-    if not config.can_edit_kb(slug, user):
+    if not scopes.can_edit(scopes.kb(slug), user):
         raise HTTPException(403, f"'{user}' has guest (read-only) access to note base '{slug}'")
     return user
 
@@ -293,8 +293,7 @@ def _scope_channel(scope_dir: Path) -> str:
     """The events.py channel name for a scope directory — "project:<slug>"
     or "kb:<slug>" — so a single publish reaches every client subscribed to
     that project/note base's SSE stream, see events."""
-    kind = "project" if _is_project_scope(scope_dir) else "kb"
-    return f"{kind}:{scope_dir.name}"
+    return scopes.of_dir(scope_dir).channel
 
 
 def _role_for_scope(scope_dir: Path, user: str) -> str:
@@ -302,8 +301,7 @@ def _role_for_scope(scope_dir: Path, user: str) -> str:
     scope_dir is — used by folder-level checks (check_folder_write) that
     don't otherwise care which kind of scope they're in, same
     parametrized-by-scope_dir spirit as every other helper in this file."""
-    slug = scope_dir.name
-    return config.get_role(slug, user) if _is_project_scope(scope_dir) else config.get_kb_role(slug, user)
+    return scopes.role(scopes.of_dir(scope_dir), user)
 
 
 async def _sse_stream(request: Request, channel: str):
@@ -339,28 +337,28 @@ def _mirror_project_to_archeion(slug: str, acting_user: str, message: str) -> No
     staying off any second copy, mirror included."""
     if vault.has_vault(slug):
         return
-    archeion_mirror.sync_project(slug, config.get_project_name(slug), config.project_dir(slug), acting_user, message)
+    archeion_mirror.sync_project(slug, scopes.name(scopes.project(slug)), config.project_dir(slug), acting_user, message)
 
 
 def _sync_project_collaborators_to_archeion(slug: str) -> None:
     if vault.has_vault(slug):
         return
     archeion_mirror.sync_collaborators(
-        slug, config.get_project_name(slug), config.get_members(slug), lambda u: config.get_user_profile(u).get("email")
+        slug, scopes.name(scopes.project(slug)), scopes.members(scopes.project(slug)), lambda u: config.get_user_profile(u).get("email")
     )
 
 
 def _mirror_kb_to_archeion(slug: str, acting_user: str, message: str) -> None:
     archeion_mirror.sync_project(
-        archeion_mirror.kb_repo_name(slug), config.get_kb_name(slug), config.kb_dir(slug), acting_user, message
+        archeion_mirror.kb_repo_name(slug), scopes.name(scopes.kb(slug)), config.kb_dir(slug), acting_user, message
     )
 
 
 def _sync_kb_collaborators_to_archeion(slug: str) -> None:
     archeion_mirror.sync_collaborators(
         archeion_mirror.kb_repo_name(slug),
-        config.get_kb_name(slug),
-        config.get_kb_members(slug),
+        scopes.name(scopes.kb(slug)),
+        scopes.members(scopes.kb(slug)),
         lambda u: config.get_user_profile(u).get("email"),
     )
 
@@ -664,8 +662,7 @@ def _submodule_repo_name(scope_dir: Path, safe_path: str) -> str:
 
 
 def _member_roles_for_scope(scope_dir: Path) -> dict[str, str]:
-    slug = scope_dir.name
-    return config.get_member_roles(slug) if _is_project_scope(scope_dir) else config.get_kb_member_roles(slug)
+    return scopes.member_roles(scopes.of_dir(scope_dir))
 
 
 def _sync_submodule_collaborators(scope_dir: Path) -> None:
@@ -1610,7 +1607,7 @@ def _create_item(scope_dir: Path, req: CreateRequest, project_slug: str | None, 
         body = _apply_title(body, req.title.strip() or item_id)
 
         assigned_to = req.assigned_to
-        if req.type == "task" and not assigned_to and project_slug and config.get_members(project_slug) == [owner]:
+        if req.type == "task" and not assigned_to and project_slug and scopes.members(scopes.project(project_slug)) == [owner]:
             # a solo project (personal tasks — see config.ensure_personal_project)
             # has nobody else to leave a task unassigned "for" — defaulting to
             # yourself is what makes it show up in Home's "my tasks"
@@ -2182,9 +2179,9 @@ def my_tasks(user: str = Depends(get_current_user)):
     it's created lazily on first use, not eagerly on every Home load."""
     result = []
     for slug in config.list_projects():
-        if config.is_project_archived(slug):
+        if scopes.is_archived(scopes.project(slug)):
             continue
-        members = config.get_members(slug)
+        members = scopes.members(scopes.project(slug))
         if members and user not in members:
             continue
         try:
@@ -2197,7 +2194,7 @@ def my_tasks(user: str = Depends(get_current_user)):
             and not _task_archived(slug, item)
         ]
         if assigned:
-            result.append({"project": slug, "name": config.get_project_name(slug), "tasks": assigned})
+            result.append({"project": slug, "name": scopes.name(scopes.project(slug)), "tasks": assigned})
     return result
 
 
@@ -2209,9 +2206,9 @@ def my_investigations_to_close(user: str = Depends(get_current_user)):
     /api/me/tasks."""
     result = []
     for slug in config.list_projects():
-        if config.is_project_archived(slug) or not config.is_research_project(slug):
+        if scopes.is_archived(scopes.project(slug)) or not config.is_research_project(slug):
             continue
-        members = config.get_members(slug)
+        members = scopes.members(scopes.project(slug))
         if members and user not in members:
             continue
         try:
@@ -2230,7 +2227,7 @@ def my_investigations_to_close(user: str = Depends(get_current_user)):
             if tasks and all(t.get("status") == task_done for t in tasks):
                 ready.append({**inv, "tasks_done": len(tasks)})
         if ready:
-            result.append({"project": slug, "name": config.get_project_name(slug), "tasks": ready})
+            result.append({"project": slug, "name": scopes.name(scopes.project(slug)), "tasks": ready})
     return result
 
 
@@ -2243,7 +2240,7 @@ def my_personal_project(user: str = Depends(get_current_user)):
     with git_store.LOCK:
         slug = config.ensure_personal_project(user)
         git_store.commit_all(config.WORKSPACE_DIR, f"Ensure personal project for {user}", user)
-    return {"slug": slug, "name": config.get_project_name(slug)}
+    return {"slug": slug, "name": scopes.name(scopes.project(slug))}
 
 
 
@@ -2281,7 +2278,7 @@ def _project_visible(slug: str, user: str) -> bool:
     encrypted ones never are (see state_db.drop_project)."""
     if slug not in config.list_projects() or vault.has_vault(slug):
         return False
-    members = config.get_members(slug)
+    members = scopes.members(scopes.project(slug))
     return not members or user in members
 
 
@@ -2315,7 +2312,7 @@ def _now_view(row: dict, user: str) -> dict | None:
         return None
     return {
         "project": slug,
-        "project_name": config.get_project_name(slug),
+        "project_name": scopes.name(scopes.project(slug)),
         "task": task,
         "status_color": _status_color_or_none(slug, task.get("status")),
         "archived": _task_archived(slug, task),
@@ -2379,7 +2376,7 @@ def _request_view(row: dict, user: str) -> tuple[dict | None, bool]:
     return {
         "id": row["id"],
         "project": slug,
-        "project_name": config.get_project_name(slug),
+        "project_name": scopes.name(scopes.project(slug)),
         "task": task,
         "requester": row["requester"],
         "owner": task.get("owner"),
@@ -2510,7 +2507,7 @@ def create_project(req: NewScopeRequest, user: str = Depends(get_current_user)):
         git_store.commit_all(config.WORKSPACE_DIR, f"Create project {slug}", user)
     _mirror_project_to_archeion(slug, user, f"Create project {slug}")
     _sync_project_collaborators_to_archeion(slug)
-    return {"slug": slug, "name": config.get_project_name(slug), "icon": config.get_project_icon(slug)}
+    return {"slug": slug, "name": scopes.name(scopes.project(slug)), "icon": scopes.icon(scopes.project(slug))}
 
 
 @app.get("/api/projects")
@@ -2519,15 +2516,15 @@ def list_projects(user: str = Depends(get_current_user)):
     for slug in config.list_projects():
         if config.is_personal_project(slug):
             continue
-        members = config.get_members(slug)
+        members = scopes.members(scopes.project(slug))
         if members and user not in members:
             continue
         result.append({
             "slug": slug,
-            "name": config.get_project_name(slug),
-            "icon": config.get_project_icon(slug),
+            "name": scopes.name(scopes.project(slug)),
+            "icon": scopes.icon(scopes.project(slug)),
             "members": members,
-            "archived": config.is_project_archived(slug),
+            "archived": scopes.is_archived(scopes.project(slug)),
             "research": config.is_research_project(slug),
         })
     return result
@@ -2542,22 +2539,22 @@ def create_kb(req: NewScopeRequest, user: str = Depends(get_current_user)):
         git_store.commit_all(config.WORKSPACE_DIR, f"Create note base {slug}", user)
     _mirror_kb_to_archeion(slug, user, f"Create note base {slug}")
     _sync_kb_collaborators_to_archeion(slug)
-    return {"slug": slug, "name": config.get_kb_name(slug), "icon": config.get_kb_icon(slug)}
+    return {"slug": slug, "name": scopes.name(scopes.kb(slug)), "icon": scopes.icon(scopes.kb(slug))}
 
 
 @app.get("/api/knowledge-bases")
 def list_knowledge_bases(user: str = Depends(get_current_user)):
     result = []
     for slug in config.list_knowledge_bases():
-        members = config.get_kb_members(slug)
+        members = scopes.members(scopes.kb(slug))
         if members and user not in members:
             continue
         result.append({
             "slug": slug,
-            "name": config.get_kb_name(slug),
-            "icon": config.get_kb_icon(slug),
+            "name": scopes.name(scopes.kb(slug)),
+            "icon": scopes.icon(scopes.kb(slug)),
             "members": members,
-            "archived": config.is_kb_archived(slug),
+            "archived": scopes.is_archived(scopes.kb(slug)),
         })
     return result
 
@@ -2569,8 +2566,8 @@ def list_knowledge_bases(user: str = Depends(get_current_user)):
 def project_config(slug: str, user: str = Depends(require_project_access)):
     research = config.is_research_project(slug)
     return {
-        "name": config.get_project_name(slug),
-        "icon": config.get_project_icon(slug),
+        "name": scopes.name(scopes.project(slug)),
+        "icon": scopes.icon(scopes.project(slug)),
         # the plain task list, as before; a research project also gets one
         # list per kind under `kinds`
         "statuses": config.get_statuses(slug),
@@ -2585,9 +2582,9 @@ def project_config(slug: str, user: str = Depends(require_project_access)):
             for kind in config.TASK_KINDS
         } if research else None,
         "personal": config.is_personal_project(slug),
-        "members": config.get_member_roles(slug),
-        "role": config.get_role(slug, user),
-        "archived": config.is_project_archived(slug),
+        "members": scopes.member_roles(scopes.project(slug)),
+        "role": scopes.role(scopes.project(slug), user),
+        "archived": scopes.is_archived(scopes.project(slug)),
     }
 
 
@@ -2735,7 +2732,7 @@ def project_update_config(slug: str, req: ProjectConfigRequest, user: str = Depe
     if not req.name.strip():
         raise HTTPException(400, "Name can't be empty.")
     with git_store.LOCK:
-        result = {"name": config.set_project_name(slug, req.name.strip()), "icon": config.set_project_icon(slug, req.icon)}
+        result = {"name": scopes.set_name(scopes.project(slug), req.name.strip()), "icon": scopes.set_icon(scopes.project(slug), req.icon)}
         git_store.commit_all(config.WORKSPACE_DIR, f"Update {slug} settings", user)
     return result
 
@@ -2770,7 +2767,7 @@ def _delete_scope_dir(scope_dir: Path, message: str, acting_user: str) -> None:
 def _delete_project(slug: str, req: DeleteScopeRequest, acting_user: str) -> dict:
     if config.is_personal_project(slug):
         raise HTTPException(400, "This is a personal project — it can't be deleted.")
-    name = config.get_project_name(slug)
+    name = scopes.name(scopes.project(slug))
     _check_delete_confirmation(name, req)
     encrypted = vault.has_vault(slug)
     with git_store.LOCK:
@@ -2787,7 +2784,7 @@ def _delete_project(slug: str, req: DeleteScopeRequest, acting_user: str) -> dic
 
 
 def _delete_kb(slug: str, req: DeleteScopeRequest, acting_user: str) -> dict:
-    name = config.get_kb_name(slug)
+    name = scopes.name(scopes.kb(slug))
     _check_delete_confirmation(name, req)
     with git_store.LOCK:
         _delete_scope_dir(config.kb_dir(slug), f"Delete note base {slug}", acting_user)
@@ -2801,7 +2798,7 @@ def project_set_archived(slug: str, req: ArchiveRequest, user: str = Depends(req
     if config.is_personal_project(slug):
         raise HTTPException(400, "This is a personal project — it can't be archived.")
     with git_store.LOCK:
-        config.set_project_archived(slug, req.archived)
+        scopes.set_archived(scopes.project(slug), req.archived)
         verb = "Archive" if req.archived else "Unarchive"
         git_store.commit_all(config.WORKSPACE_DIR, f"{verb} {slug}", user)
     return project_config(slug, user)
@@ -2850,11 +2847,11 @@ def add_project_member(slug: str, req: MemberRequest, user: str = Depends(requir
         # as admin — see get_role); adding the *first* real member flips that to
         # "only these people", which would otherwise lock out the admin doing it
         # if they added someone else without also adding themselves
-        was_open = not config.get_members(slug)
+        was_open = not scopes.members(scopes.project(slug))
         username = _member_username(req)
-        roles = config.set_member_role(slug, username, req.role)
+        roles = scopes.set_member_role(scopes.project(slug), username, req.role)
         if was_open and user not in roles:
-            roles = config.set_member_role(slug, user, "admin")
+            roles = scopes.set_member_role(scopes.project(slug), user, "admin")
         git_store.commit_all(config.WORKSPACE_DIR, f"Add {username} to {slug}", user)
     _sync_project_collaborators_to_archeion(slug)
     _sync_submodule_collaborators(config.project_dir(slug))
@@ -2866,7 +2863,7 @@ def remove_project_member(slug: str, username: str, user: str = Depends(require_
     if config.is_personal_project(slug):
         raise HTTPException(400, "This is a personal project — its only member can't be removed.")
     with git_store.LOCK:
-        roles = config.remove_member(slug, username)
+        roles = scopes.remove_member(scopes.project(slug), username)
         git_store.commit_all(config.WORKSPACE_DIR, f"Remove {username} from {slug}", user)
     _sync_project_collaborators_to_archeion(slug)
     _sync_submodule_collaborators(config.project_dir(slug))
@@ -3131,7 +3128,7 @@ def project_items(slug: str, user: str = Depends(require_project_access)):
 
 @app.get("/api/projects/{slug}/items/{item_id}")
 def project_get_item(slug: str, item_id: str, user: str = Depends(require_project_access)):
-    return _get_item(config.project_dir(slug), item_id, acting_user=user, can_edit_scope=config.can_edit(slug, user))
+    return _get_item(config.project_dir(slug), item_id, acting_user=user, can_edit_scope=scopes.can_edit(scopes.project(slug), user))
 
 
 @app.post("/api/projects/{slug}/items")
@@ -3207,11 +3204,11 @@ async def project_events(slug: str, request: Request, user: str = Depends(requir
 @app.get("/api/knowledge-bases/{slug}/config")
 def kb_config(slug: str, user: str = Depends(require_kb_access)):
     return {
-        "name": config.get_kb_name(slug),
-        "icon": config.get_kb_icon(slug),
-        "members": config.get_kb_member_roles(slug),
-        "role": config.get_kb_role(slug, user),
-        "archived": config.is_kb_archived(slug),
+        "name": scopes.name(scopes.kb(slug)),
+        "icon": scopes.icon(scopes.kb(slug)),
+        "members": scopes.member_roles(scopes.kb(slug)),
+        "role": scopes.role(scopes.kb(slug), user),
+        "archived": scopes.is_archived(scopes.kb(slug)),
     }
 
 
@@ -3220,7 +3217,7 @@ def kb_update_config(slug: str, req: KbConfigRequest, user: str = Depends(requir
     if not req.name.strip():
         raise HTTPException(400, "Name can't be empty.")
     with git_store.LOCK:
-        result = {"name": config.set_kb_name(slug, req.name.strip()), "icon": config.set_kb_icon(slug, req.icon)}
+        result = {"name": scopes.set_name(scopes.kb(slug), req.name.strip()), "icon": scopes.set_icon(scopes.kb(slug), req.icon)}
         git_store.commit_all(config.WORKSPACE_DIR, f"Update {slug} settings", user)
     return result
 
@@ -3228,7 +3225,7 @@ def kb_update_config(slug: str, req: KbConfigRequest, user: str = Depends(requir
 @app.post("/api/knowledge-bases/{slug}/archive")
 def kb_set_archived(slug: str, req: ArchiveRequest, user: str = Depends(require_kb_admin)):
     with git_store.LOCK:
-        config.set_kb_archived(slug, req.archived)
+        scopes.set_archived(scopes.kb(slug), req.archived)
         verb = "Archive" if req.archived else "Unarchive"
         git_store.commit_all(config.WORKSPACE_DIR, f"{verb} {slug}", user)
     return kb_config(slug, user)
@@ -3246,11 +3243,11 @@ def add_kb_member(slug: str, req: MemberRequest, user: str = Depends(require_kb_
     with git_store.LOCK:
         # same safeguard as add_project_member: don't let enabling membership on
         # a previously-open note base lock out the admin who just turned it on
-        was_open = not config.get_kb_members(slug)
+        was_open = not scopes.members(scopes.kb(slug))
         username = _member_username(req)
-        roles = config.set_kb_member_role(slug, username, req.role)
+        roles = scopes.set_member_role(scopes.kb(slug), username, req.role)
         if was_open and user not in roles:
-            roles = config.set_kb_member_role(slug, user, "admin")
+            roles = scopes.set_member_role(scopes.kb(slug), user, "admin")
         git_store.commit_all(config.WORKSPACE_DIR, f"Add {username} to {slug}", user)
     _sync_kb_collaborators_to_archeion(slug)
     _sync_submodule_collaborators(config.kb_dir(slug))
@@ -3260,7 +3257,7 @@ def add_kb_member(slug: str, req: MemberRequest, user: str = Depends(require_kb_
 @app.delete("/api/knowledge-bases/{slug}/members/{username}")
 def remove_kb_member(slug: str, username: str, user: str = Depends(require_kb_admin)):
     with git_store.LOCK:
-        roles = config.remove_kb_member(slug, username)
+        roles = scopes.remove_member(scopes.kb(slug), username)
         git_store.commit_all(config.WORKSPACE_DIR, f"Remove {username} from {slug}", user)
     _sync_kb_collaborators_to_archeion(slug)
     _sync_submodule_collaborators(config.kb_dir(slug))
@@ -3470,7 +3467,7 @@ def kb_items(slug: str, user: str = Depends(require_kb_access)):
 
 @app.get("/api/knowledge-bases/{slug}/items/{item_id}")
 def kb_get_item(slug: str, item_id: str, user: str = Depends(require_kb_access)):
-    return _get_item(config.kb_dir(slug), item_id, acting_user=user, can_edit_scope=config.can_edit_kb(slug, user))
+    return _get_item(config.kb_dir(slug), item_id, acting_user=user, can_edit_scope=scopes.can_edit(scopes.kb(slug), user))
 
 
 @app.post("/api/knowledge-bases/{slug}/items")
