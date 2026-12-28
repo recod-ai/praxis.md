@@ -1,7 +1,7 @@
 """Browser smoke test: the main paths through the UI, in a real Chromium, against a
-server on a throwaway workspace. It exists to catch breakage while static/app.js
-is split into modules (docs/design/restructure.md): a missing import shows up as a
-page error or a view that never renders.
+server on a throwaway workspace. It was written as the net for splitting the old
+static/app.js into the modules under static/js/ (docs/design/restructure.md): a
+missing import shows up as a page error or a view that never renders.
 
 Not part of the default run (needs a browser and the CDN scripts). Run with:
     PRAXIS_E2E=1 uv run --with playwright pytest tests/e2e
@@ -183,4 +183,90 @@ def test_main_paths(page):
     page.locator("#members-view").wait_for(state="visible")
 
     assert note_id
+    assert page.errors == []
+
+
+def test_secondary_paths(page):
+    """Dialogs and views the main path skips: each lives in its own module now."""
+    page.set_default_timeout(10_000)
+    api = page.request
+    assert api.post("/api/login", data={"username": "smoke2"}).ok
+    slug = api.post("/api/projects", data={"name": "Second lab"}).json()["slug"]
+    api.put(f"/api/projects/{slug}/workflow", data={"research": False})
+    task_id = api.post(f"/api/projects/{slug}/items", data={"type": "task", "title": "Second task"}).json()["id"]
+    pdf = api.post(
+        f"/api/projects/{slug}/attachments",
+        multipart={"folder": "", "file": {"name": "second.pdf", "mimeType": "application/pdf", "buffer": _pdf()}},
+    ).json()["filename"]
+    kb = api.post("/api/knowledge-bases", data={"name": "Second base"}).json()["slug"]
+    page.on("dialog", lambda d: d.accept("Smoke folder") if d.type == "prompt" else d.accept())
+
+    page.goto("/")
+    page.locator("#home-view").wait_for(state="visible")
+    # Home tabs; the profile dialog and the theme switch inside it
+    for bucket in ("now", "today", "this_week", "others", "requests"):  # to_close: research only
+        page.click(f'#home-filter [data-bucket="{bucket}"]')
+    page.click("#edit-profile-btn")
+    page.locator("#profile-dialog[open]").wait_for()
+    page.click("#theme-toggle")
+    page.wait_for_function("document.documentElement.dataset.theme === 'dark'")
+    page.click("#theme-toggle")
+    page.click("#profile-cancel")
+
+    # the task: Now, history, fullscreen
+    nav = page.locator("#nav-projects")
+    nav.get_by_text("Second lab", exact=True).click()
+    page.locator("#nav-tree").get_by_text("Tasks", exact=True).locator("visible=true").first.click()
+    page.locator("#list-view").get_by_text("Second task").first.click()
+    page.locator("#editor-dialog[open]").wait_for()
+    page.click("#now-btn")
+    page.wait_for_function(
+        """async () => (await (await fetch('/api/me/now')).json()).items.length === 1""", timeout=10_000
+    )
+    page.click("#history-btn")
+    page.locator("#history-dialog[open]").wait_for()
+    page.locator("#history-list > div").first.wait_for()
+    page.click("#history-close")
+    page.click("#fullscreen-btn")
+    page.click("#fullscreen-btn")
+    page.click("#editor-close")
+    page.locator("#editor-dialog[open]").wait_for(state="detached")
+
+    # the create dialog and the template editor inside it
+    page.click("#new-btn")
+    page.locator("#new-dialog[open]").wait_for()
+    page.click("#template-new-btn")
+    page.locator("#template-editor-dialog[open]").wait_for()
+    page.click("#template-editor-cancel")
+    page.click("#new-cancel")
+
+    # notes: grid, a new folder from the New menu, its settings
+    page.locator("#nav-tree").get_by_text("Notes", exact=True).locator("visible=true").first.click()
+    page.locator("#notes-list-view").wait_for(state="visible")
+    page.click('#notes-view-toggle [data-view="notes-grid"]')
+    page.locator("#notes-grid-view").get_by_text(pdf).first.wait_for()
+    page.click("#new-btn")  # in Notes the New button opens a menu
+    page.click("#new-folder-btn")
+    page.locator("#notes-grid-view").get_by_text("Smoke folder").first.wait_for()
+    page.click('#notes-view-toggle [data-view="notes-list"]')
+    page.locator("#notes-list-view .row-settings-btn[title='Folder settings']").first.click()
+    page.locator("#folder-settings-dialog[open]").wait_for()
+    page.click("#folder-settings-close")
+
+    # the reader: reference form, notes tabs, find, zoom, highlight list
+    page.locator("#notes-list-view").get_by_text(pdf).first.click()
+    page.locator("#pdf-reader-dialog[open]").wait_for()
+    page.locator("#pdf-viewer canvas").first.wait_for(timeout=15_000)
+    page.click("#pdf-zoom-in")
+    page.fill("#pdf-find-input", "nothing")
+    page.click("#pdf-marks-toggle")
+    page.click("#pdf-ref-edit")
+    page.click("#pdf-ref-done")
+    page.click("#pdf-reader-close")
+
+    # a note base opens on its notes
+    page.locator("#nav-kbs").get_by_text("Second base", exact=True).click()
+    page.locator("#notes-list-view, #notes-grid-view").locator("visible=true").first.wait_for()
+
+    assert kb
     assert page.errors == []
