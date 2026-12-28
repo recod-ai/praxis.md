@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 
 from .. import scopes
 from ..domain.attachments import _attachment_disk_path, _delete_attachment, _list_attachments, _rename_attachment, _save_attachment
+from ..domain.common import user_file_headers
 from ..models import RenameRequest
 from .deps import ScopeCtx, scope_ctx
 
@@ -40,7 +41,7 @@ def router(kind: scopes.ScopeKind) -> APIRouter:
     def get_attachment(filename: str, folder: str = "", ctx: ScopeCtx = Depends(scope_ctx(kind, "access"))):
         path = _attachment_disk_path(ctx.dir, folder, filename)
         media_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
-        return FileResponse(path, media_type=media_type, content_disposition_type="inline")
+        return FileResponse(path, media_type=media_type, content_disposition_type="inline", headers=user_file_headers(media_type))
 
 
     @r.put("/attachments/{filename}/filename")

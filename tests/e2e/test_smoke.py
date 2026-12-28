@@ -59,6 +59,7 @@ def server():
         "PRAXIS_WORKSPACE_DIR": str(tmp / "workspace"),
         "PRAXIS_STATE_DB": str(tmp / "state.db"),
         "PRAXIS_SESSION_SECRET": "e2e",
+        "PRAXIS_SITE_ADMINS": "smoke2",  # the second path opens the template editor
     }
     env.pop("PRAXIS_AUTH_MODE", None)
     proc = subprocess.Popen(
@@ -193,7 +194,7 @@ def test_secondary_paths(page):
     assert api.post("/api/login", data={"username": "smoke2"}).ok
     slug = api.post("/api/projects", data={"name": "Second lab"}).json()["slug"]
     api.put(f"/api/projects/{slug}/workflow", data={"research": False})
-    task_id = api.post(f"/api/projects/{slug}/items", data={"type": "task", "title": "Second task"}).json()["id"]
+    api.post(f"/api/projects/{slug}/items", data={"type": "task", "title": "Second task"})
     pdf = api.post(
         f"/api/projects/{slug}/attachments",
         multipart={"folder": "", "file": {"name": "second.pdf", "mimeType": "application/pdf", "buffer": _pdf()}},
@@ -269,4 +270,41 @@ def test_secondary_paths(page):
     page.locator("#notes-list-view, #notes-grid-view").locator("visible=true").first.wait_for()
 
     assert kb
+    assert page.errors == []
+
+
+def test_s8_rendered_markdown_is_sanitized(page):
+    """S8: a note's HTML, a link's URL and a cited item's title never run script."""
+    api = page.request
+    assert api.post("/api/login", data={"username": "smoke3"}).ok
+    slug = api.post("/api/projects", data={"name": "S8 lab"}).json()["slug"]
+    api.put(f"/api/projects/{slug}/workflow", data={"research": False})
+    evil_task = api.post(
+        f"/api/projects/{slug}/items", data={"type": "task", "title": "<img src=x onerror=window.__xss=4>"}
+    ).json()["id"]
+    note = api.post(f"/api/projects/{slug}/items", data={"type": "knowledge", "title": "S8 note"}).json()["id"]
+    body = (
+        "# S8 note\n\n"
+        '<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" onerror="window.__xss=1">\n\n'
+        "<script>window.__xss=2</script>\n\n"
+        "[click](javascript:window.__xss=3)\n\n"
+        f"cites [[{evil_task}]]\n\n"
+        "$x^2$ and **bold** stay\n"
+    )
+    assert api.put(f"/api/projects/{slug}/items/{note}", data={"body": body}).ok
+
+    page.goto("/")
+    page.locator("#nav-projects").get_by_text("S8 lab", exact=True).click()
+    page.locator("#nav-tree").get_by_text("Notes", exact=True).locator("visible=true").first.click()
+    page.locator("#notes-list-view").get_by_text("S8 note").first.click()
+    page.locator("#editor-dialog[open]").wait_for()
+    preview = page.locator("#preview")
+    preview.locator(".katex").first.wait_for()
+    html = preview.inner_html()
+    assert preview.locator("[onerror], script, a[href^='javascript:window']").count() == 0
+    assert preview.locator("strong", has_text="bold").count() == 1
+    assert "&lt;img src=x onerror=window.__xss=4&gt;" in html  # the cited title, as text
+    preview.get_by_text("click").click()
+    page.wait_for_timeout(300)
+    assert page.evaluate("window.__xss") is None
     assert page.errors == []

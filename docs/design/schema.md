@@ -91,12 +91,16 @@ unchanged — only where it lives moved.
   progress (an advisor, a visiting collaborator) without being able to
   change anything.
 
-Same permissive-when-unset pattern as `members:` itself: an empty or
-missing `members:` map means the project is open to anyone, and everyone
-acts as `admin` in that case — a project is never locked out of getting
-its first real admin set, and `admin` already implies full edit rights so
-this also preserves the old "open project, anyone can edit" behavior.
-Once real members are listed, roles narrow to exactly what's assigned.
+**Open scopes** are explicit: `open: true` in project.yml/kb.yml makes the
+scope visible to every logged-in user, who then acts as `admin`. An open
+scope has no members; adding the first member removes the flag (the admin
+doing it joins as `admin`), and roles narrow to exactly what's assigned. An
+empty `members:` map without the flag opens nothing (spec/07 S4). Projects
+and note bases that were open the old way (no members) get `open: true` once,
+at startup.
+
+**Every closed scope keeps an admin**: removing or demoting the last one is
+refused with 409 (spec/07 S5).
 
 ## Standalone knowledge bases (Note bases)
 

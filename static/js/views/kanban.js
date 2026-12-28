@@ -1,5 +1,6 @@
 // views/kanban.js — the kanban view
 
+import { escapeAttr } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { currentUser } from "../core/session.js";
 import { currentRoleForScope, itemsBaseUrl } from "../core/scope.js";
@@ -57,7 +58,7 @@ export async function renderKanban() {
     header.className = "kanban-column-header";
     header.style.background = bg;
     header.style.color = statusColorFor(status) ? readableTextOn(bg) : "var(--on-surface-variant)";
-    header.innerHTML = `<h3>${status}${isArchivedStatus(status) ? " · archived" : ""} (${inColumn.length})</h3>`;
+    header.innerHTML = `<h3>${escapeAttr(status)}${isArchivedStatus(status) ? " · archived" : ""} (${inColumn.length})</h3>`;
     if (canManageColors) {
       const colorInput = document.createElement("input");
       colorInput.type = "color";
@@ -81,8 +82,8 @@ export async function renderKanban() {
       const canMove = canEdit && task.owner === currentUser(); // see makeItemCard
       card.draggable = canMove;
       card.dataset.id = task.id;
-      const dueBit = task.due_date ? `<span class="card-meta">due ${task.due_date}</span>` : "";
-      card.innerHTML = `${task.title || task.id}${dueBit}` + researchLineHTML(task) + badgesRowHTML(task) + peopleRowHTML(task);
+      const dueBit = task.due_date ? `<span class="card-meta">due ${escapeAttr(task.due_date)}</span>` : "";
+      card.innerHTML = `${escapeAttr(task.title || task.id)}${dueBit}` + researchLineHTML(task) + badgesRowHTML(task) + peopleRowHTML(task);
       card.addEventListener("click", () => openItem(task.id));
       if (task.type === "task" && state.scope && state.scope.type === "project") card.appendChild(makeCardActions(state.scope.slug, task, canEdit));
       if (canMove) {

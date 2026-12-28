@@ -1,6 +1,6 @@
 // folders/settings.js — folder settings: write access, submodule, rename, delete
 
-import { closeOnBackdropClick } from "../core/dom.js";
+import { closeOnBackdropClick, escapeAttr } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { currentUser, displayNameFor } from "../core/session.js";
 import { currentRoleForScope, foldersUrl, loadNoteFolders } from "../core/scope.js";
@@ -37,9 +37,9 @@ let folderSettingsUsers = [];
 
 // A person as a chip: avatar, name, and a small badge (owner / admin / editor / guest).
 function personChipHTML(username, badge, removable) {
-  return `<span class="tag-chip person-chip">${avatarHTML(username)} ${displayNameFor(username)}` +
-    (badge ? `<span class="role-badge role-${badge}">${badge}</span>` : "") +
-    (removable ? `<button type="button" data-user="${username}" aria-label="Remove ${displayNameFor(username)}">&times;</button>` : "") +
+  return `<span class="tag-chip person-chip">${avatarHTML(username)} ${escapeAttr(displayNameFor(username))}` +
+    (badge ? `<span class="role-badge role-${escapeAttr(badge)}">${escapeAttr(badge)}</span>` : "") +
+    (removable ? `<button type="button" data-user="${escapeAttr(username)}" aria-label="Remove ${escapeAttr(displayNameFor(username))}">&times;</button>` : "") +
     "</span>";
 }
 

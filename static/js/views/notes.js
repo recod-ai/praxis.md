@@ -1,5 +1,6 @@
 // views/notes.js — the notes views (List and Grid), attachments and breadcrumbs
 
+import { escapeAttr } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { currentUser, displayNameFor } from "../core/session.js";
 import { currentRoleForScope, foldersUrl, itemsBaseUrl, loadNoteFolders } from "../core/scope.js";
@@ -101,7 +102,7 @@ export function renderNotesBreadcrumb() {
     : "";
 
   mainTitle.innerHTML = backHTML + segments
-    .map((s) => `<button type="button" class="breadcrumb-item" data-path="${s.path}">${s.label}</button>`)
+    .map((s) => `<button type="button" class="breadcrumb-item" data-path="${escapeAttr(s.path)}">${escapeAttr(s.label)}</button>`)
     .join('<span class="breadcrumb-sep">/</span>');
 
   const backBtn = document.getElementById("notes-back-btn");
@@ -171,7 +172,7 @@ export async function renderNotesList() {
     row.className = "notes-table-row";
     const icon = folder.type === "submodule" ? "deployed_code" : "folder";
     row.innerHTML =
-      `<span class="notes-name-cell"><span class="material-symbols-outlined icon-inline" aria-hidden="true">${icon}</span> ${folder.path.split("/").pop()}${canEditScope ? rowSettingsButtonHTML("Folder settings") : ""}</span><span></span><span></span>`;
+      `<span class="notes-name-cell"><span class="material-symbols-outlined icon-inline" aria-hidden="true">${icon}</span> ${escapeAttr(folder.path.split("/").pop())}${canEditScope ? rowSettingsButtonHTML("Folder settings") : ""}</span><span></span><span></span>`;
     row.addEventListener("click", folderTileClick(folder.path));
     if (canEditScope) {
       row.querySelector(".row-settings-btn").addEventListener("click", (e) => { e.stopPropagation(); openFolderSettings(folder); });
@@ -184,9 +185,9 @@ export async function renderNotesList() {
     row.className = "notes-table-row";
     const isOwner = note.owner === currentUser();
     row.innerHTML =
-      `<span class="notes-name-cell"><span class="material-symbols-outlined icon-inline" aria-hidden="true">description</span> ${note.title || note.id}${isOwner ? rowDeleteButtonHTML("Delete note") : ""}</span>` +
-      `<span>${note.owner ? avatarHTML(note.owner, "avatar-owner") + " " + displayNameFor(note.owner) : ""}</span>` +
-      `<span>${note.updated || ""}</span>`;
+      `<span class="notes-name-cell"><span class="material-symbols-outlined icon-inline" aria-hidden="true">description</span> ${escapeAttr(note.title || note.id)}${isOwner ? rowDeleteButtonHTML("Delete note") : ""}</span>` +
+      `<span>${note.owner ? avatarHTML(note.owner, "avatar-owner") + " " + escapeAttr(displayNameFor(note.owner)) : ""}</span>` +
+      `<span>${escapeAttr(note.updated || "")}</span>`;
     row.addEventListener("click", () => openItem(note.id));
     if (isOwner) row.querySelector(".row-delete-btn").addEventListener("click", (e) => deleteNoteItem(note, e));
     makeNoteDraggable(row, note);
@@ -197,9 +198,9 @@ export async function renderNotesList() {
     row.className = "notes-table-row";
     const isOwner = att.owner === currentUser();
     row.innerHTML =
-      `<span class="notes-name-cell"><span class="material-symbols-outlined icon-inline" aria-hidden="true">${attachmentIconFor(att.filename)}</span> ${att.filename}${isOwner ? rowDeleteButtonHTML("Delete attachment") : ""}</span>` +
-      `<span>${att.owner ? avatarHTML(att.owner, "avatar-owner") + " " + displayNameFor(att.owner) : ""}</span>` +
-      `<span>${att.uploaded || ""}</span>`;
+      `<span class="notes-name-cell"><span class="material-symbols-outlined icon-inline" aria-hidden="true">${attachmentIconFor(att.filename)}</span> ${escapeAttr(att.filename)}${isOwner ? rowDeleteButtonHTML("Delete attachment") : ""}</span>` +
+      `<span>${att.owner ? avatarHTML(att.owner, "avatar-owner") + " " + escapeAttr(displayNameFor(att.owner)) : ""}</span>` +
+      `<span>${escapeAttr(att.uploaded || "")}</span>`;
     row.addEventListener("click", () => openAttachmentViewer(att));
     if (isOwner) row.querySelector(".row-delete-btn").addEventListener("click", (e) => deleteAttachment(att, e));
     table.appendChild(row);
@@ -223,7 +224,7 @@ export async function renderNotesGrid() {
     const icon = folder.type === "submodule" ? "deployed_code" : "folder";
     tile.innerHTML =
       `<div class="notes-tile-icon"><span class="material-symbols-outlined" aria-hidden="true">${icon}</span></div>` +
-      `<div class="notes-tile-name">${folder.path.split("/").pop()}</div>` +
+      `<div class="notes-tile-name">${escapeAttr(folder.path.split("/").pop())}</div>` +
       (canEditScope ? rowSettingsButtonHTML("Folder settings") : "");
     tile.addEventListener("click", folderTileClick(folder.path));
     if (canEditScope) {
@@ -239,10 +240,10 @@ export async function renderNotesGrid() {
     tile.innerHTML =
       `<div class="notes-tile-titlebar">` +
       `<span class="notes-tile-icon"><span class="material-symbols-outlined" aria-hidden="true">description</span></span>` +
-      `<span class="notes-tile-name">${note.title || note.id}</span>` +
+      `<span class="notes-tile-name">${escapeAttr(note.title || note.id)}</span>` +
       `</div>` +
-      `<div class="notes-tile-preview">${note.excerpt || ""}</div>` +
-      `<div class="notes-tile-footer">${note.owner ? avatarHTML(note.owner, "avatar-owner") + `<span class="notes-tile-owner-name">${displayNameFor(note.owner)}</span>` : ""}</div>` +
+      `<div class="notes-tile-preview">${escapeAttr(note.excerpt || "")}</div>` +
+      `<div class="notes-tile-footer">${note.owner ? avatarHTML(note.owner, "avatar-owner") + `<span class="notes-tile-owner-name">${escapeAttr(displayNameFor(note.owner))}</span>` : ""}</div>` +
       (isOwner ? rowDeleteButtonHTML("Delete note") : "");
     tile.addEventListener("click", () => openItem(note.id));
     if (isOwner) tile.querySelector(".row-delete-btn").addEventListener("click", (e) => deleteNoteItem(note, e));
@@ -256,9 +257,9 @@ export async function renderNotesGrid() {
     tile.innerHTML =
       `<div class="notes-tile-titlebar">` +
       `<span class="notes-tile-icon"><span class="material-symbols-outlined" aria-hidden="true">${attachmentIconFor(att.filename)}</span></span>` +
-      `<span class="notes-tile-name">${att.filename}</span>` +
+      `<span class="notes-tile-name">${escapeAttr(att.filename)}</span>` +
       `</div>` +
-      `<div class="notes-tile-footer">${att.owner ? avatarHTML(att.owner, "avatar-owner") + `<span class="notes-tile-owner-name">${displayNameFor(att.owner)}</span>` : ""}</div>` +
+      `<div class="notes-tile-footer">${att.owner ? avatarHTML(att.owner, "avatar-owner") + `<span class="notes-tile-owner-name">${escapeAttr(displayNameFor(att.owner))}</span>` : ""}</div>` +
       (isOwner ? rowDeleteButtonHTML("Delete attachment") : "");
     tile.addEventListener("click", () => openAttachmentViewer(att));
     if (isOwner) tile.querySelector(".row-delete-btn").addEventListener("click", (e) => deleteAttachment(att, e));

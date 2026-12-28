@@ -24,6 +24,7 @@ latency on every seal/unseal.
 """
 
 import io
+import hmac
 import secrets
 import shutil
 import tarfile
@@ -178,9 +179,13 @@ def encrypt_project(slug: str, git_init) -> str:
 
 def unlock_project(slug: str, secret: str) -> Path:
     """Decrypt the project into a fresh scratch directory and register it
-    as open. Idempotent — unlocking an already-open project just returns
-    its existing live path without re-checking the secret, so a second tab
-    doesn't need to re-enter a password someone already provided."""
+    as open. Unlocking an already-open project returns its live path, but
+    only for the right secret (S6): being let in still takes knowing it."""
+    with _registry_lock:
+        entry = _registry.get(slug)
+    if entry is not None:
+        if not hmac.compare_digest(entry["secret"].encode("utf-8"), secret.encode("utf-8")):
+            raise WrongSecret(slug)
     existing = active_dir(slug)
     if existing is not None:
         return existing

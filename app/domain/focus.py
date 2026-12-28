@@ -11,8 +11,7 @@ def _project_visible(slug: str, user: str) -> bool:
     encrypted ones never are (see state_db.drop_project)."""
     if slug not in config.list_projects() or vault.has_vault(slug):
         return False
-    members = scopes.members(scopes.project(slug))
-    return not members or user in members
+    return scopes.can_access(scopes.project(slug), user)
 
 
 def _task_or_none(slug: str, task_id: str) -> dict | None:

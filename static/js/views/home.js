@@ -92,12 +92,12 @@ export async function renderHome() {
   for (const group of filteredGroups) {
     const section = document.createElement("div");
     section.className = "home-project-group";
-    section.innerHTML = `<h2>${group.name || group.project}</h2>`;
+    section.innerHTML = `<h2>${escapeAttr(group.name || group.project)}</h2>`;
     for (const task of sortByPriority(group.tasks)) {
       const card = document.createElement("div");
       card.className = "item-card";
-      const dueBit = task.due_date ? `<span class="item-meta">due ${task.due_date}</span>` : "";
-      card.innerHTML = `<span class="item-title">${task.title || task.id}</span>${dueBit}` +
+      const dueBit = task.due_date ? `<span class="item-meta">due ${escapeAttr(task.due_date)}</span>` : "";
+      card.innerHTML = `<span class="item-title">${escapeAttr(task.title || task.id)}</span>${dueBit}` +
         badgesRowHTML(task) + peopleRowHTML(task);
       card.appendChild(makeCardActions(group.project, task));
       card.addEventListener("click", () => openTaskInProject(group.project, task.id));
@@ -169,8 +169,8 @@ async function renderHomeEmptyState(container, taskGroups) {
       card.type = "button";
       card.className = "home-quick-card";
       card.innerHTML =
-        `<span class="material-symbols-outlined" aria-hidden="true">${icon}</span>` +
-        `<span class="home-quick-name">${it.name || it.slug}</span>`;
+        `<span class="material-symbols-outlined" aria-hidden="true">${escapeAttr(icon)}</span>` +
+        `<span class="home-quick-name">${escapeAttr(it.name || it.slug)}</span>`;
       card.addEventListener("click", () => onOpen(it));
       grid.appendChild(card);
     }

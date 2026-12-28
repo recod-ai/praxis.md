@@ -26,8 +26,7 @@ def get_current_user(request: Request) -> str:
 def require_project_access(slug: str, user: str = Depends(get_current_user)) -> str:
     if slug not in config.list_projects():
         raise HTTPException(404, "Project not found")
-    members = scopes.members(scopes.project(slug))
-    if members and user not in members:
+    if not scopes.can_access(scopes.project(slug), user):
         raise HTTPException(403, f"'{user}' is not a member of project '{slug}'")
     return user
 
@@ -47,8 +46,7 @@ def require_project_editor(slug: str, user: str = Depends(require_project_access
 def require_kb_access(slug: str, user: str = Depends(get_current_user)) -> str:
     if slug not in config.list_knowledge_bases():
         raise HTTPException(404, "Note base not found")
-    members = scopes.members(scopes.kb(slug))
-    if members and user not in members:
+    if not scopes.can_access(scopes.kb(slug), user):
         raise HTTPException(403, f"'{user}' is not a member of note base '{slug}'")
     return user
 

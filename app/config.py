@@ -571,6 +571,15 @@ def link_user_email(username: str, email: str) -> dict:
     return profile
 
 
+# One grammar for every username (S1): it names files (users/<u>.yml) and
+# directories (projects/personal-<u>), so nothing else may get through.
+USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+
+
+def is_valid_username(username: str) -> bool:
+    return bool(USERNAME_RE.fullmatch(username or ""))
+
+
 def provision_user_from_email(email: str) -> str:
     """Auto-creates a bare account (no project/kb membership) for a
     verified email logging into praxis.md for the first time — see main.py's
@@ -580,8 +589,10 @@ def provision_user_from_email(email: str) -> str:
     they're in, same as archeion/stoa already auto-provision on first OIDC
     login. Username mirrors Forgejo's own derivation (the email's local
     part) so a person's identity looks the same across services."""
-    base = re.sub(r"[^a-z0-9._-]+", "-", email.split("@")[0].strip().lower()).strip("-.") or "user"
+    base = re.sub(r"[^a-z0-9._-]+", "-", email.split("@")[0].strip().lower())[:56].strip("-._") or "user"
     username = _unique_slug(base, list_known_users())
+    if not is_valid_username(username):
+        raise ValueError(f"cannot derive a username from {email!r}")
     link_user_email(username, email)
     return username
 
@@ -627,10 +638,11 @@ def list_template_names(item_type: str) -> list[str]:
 
 
 def get_template(item_type: str, name: str) -> str:
-    path = TEMPLATES_DIR / item_type / name
-    if not path.exists():
+    """A template's body, looked up by name among the files of its folder: a
+    name is never joined into a path, so `../` cannot leave it (S2)."""
+    if name not in list_template_names(item_type):
         raise FileNotFoundError(name)
-    return path.read_text(encoding="utf-8")
+    return (TEMPLATES_DIR / item_type / name).read_text(encoding="utf-8")
 
 
 def set_template(item_type: str, raw_name: str, body: str) -> str:

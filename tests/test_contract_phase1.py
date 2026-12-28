@@ -8,8 +8,9 @@ Two kinds of test:
   lands, the test starts passing, strict xfail turns that into a failure, and the
   marker must be removed in the same commit as the fix.
 
-S8 (unsanitized markdown) lives in the browser and S11 (cookie, default secret)
-in startup configuration; neither is reachable through these routes.
+Since 2026-12-27 every gap is fixed and no xfail is left. S8 (sanitizing) is
+tested in the browser (tests/e2e/test_smoke.py), S11 and the rest of the
+fixes in tests/test_security_phase1.py.
 
 Run with:
     uv run pytest
@@ -172,7 +173,6 @@ def test_now_takes_a_visible_task():
 # --- known gaps: intended behavior (spec/07 §7.1) -----------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="S1: usernames are not validated")
 @pytest.mark.parametrize("username", ["../escape", "", "a/b", "Ana Lima"])
 def test_s1_invalid_usernames_are_refused_at_login(username):
     client = TestClient(main.app)
@@ -188,7 +188,6 @@ def test_s1_invalid_username_refused_on_member_add():  # fixed 2026-10-31 (UC-4)
         assert res.status_code in (400, 422)
 
 
-@pytest.mark.xfail(strict=True, reason="S2: the template name is joined to a path unchecked")
 def test_s2_template_cannot_read_outside_the_templates_dir():
     outside = Path(config.WORKSPACE_DIR).parent / "outside-secret.txt"
     outside.write_text("TOP SECRET\n", encoding="utf-8")
@@ -200,7 +199,6 @@ def test_s2_template_cannot_read_outside_the_templates_dir():
         assert res.status_code in (400, 404)
 
 
-@pytest.mark.xfail(strict=True, reason="S4: an empty member map means 'open to everyone'")
 def test_s4_emptying_the_member_list_does_not_open_the_project():
     owner = _login("ct-owen")
     with owner:
@@ -213,7 +211,6 @@ def test_s4_emptying_the_member_list_does_not_open_the_project():
         assert outsider.get(f"/api/projects/{slug}/items").status_code == 403
 
 
-@pytest.mark.xfail(strict=True, reason="S5: nothing stops removing the last admin")
 def test_s5_last_admin_cannot_be_removed():
     client = _login("ct-owen")
     with client:
@@ -222,7 +219,6 @@ def test_s5_last_admin_cannot_be_removed():
         assert client.delete(f"/api/projects/{slug}/members/ct-owen").status_code in (400, 409)
 
 
-@pytest.mark.xfail(strict=True, reason="S5: nothing stops demoting the last admin")
 def test_s5_last_admin_cannot_be_demoted():
     client = _login("ct-owen")
     with client:
@@ -231,7 +227,6 @@ def test_s5_last_admin_cannot_be_demoted():
         assert res.status_code in (400, 409)
 
 
-@pytest.mark.xfail(strict=True, reason="S6: unlocking an already-open project accepts any secret")
 def test_s6_unlock_always_checks_the_secret():
     client = _login("ct-owen")
     with client:
@@ -244,7 +239,6 @@ def test_s6_unlock_always_checks_the_secret():
             client.post(f"/api/projects/{slug}/lock")
 
 
-@pytest.mark.xfail(strict=True, reason="S9: SVG attachments are served without CSP or nosniff")
 def test_s9_svg_attachment_gets_protective_headers():
     client = _login("ct-owen")
     with client:
@@ -255,7 +249,6 @@ def test_s9_svg_attachment_gets_protective_headers():
         assert "content-security-policy" in res.headers
 
 
-@pytest.mark.xfail(strict=True, reason="S10: the restore sha goes to git unvalidated")
 def test_s10_restore_rejects_a_non_hex_sha():
     client = _login("ct-owen")
     with client:
@@ -265,7 +258,6 @@ def test_s10_restore_rejects_a_non_hex_sha():
         assert res.status_code in (400, 422)
 
 
-@pytest.mark.xfail(strict=True, reason="S12: any logged-in user can overwrite global templates")
 def test_s12_ordinary_user_cannot_overwrite_a_template():
     client = _login("ct-mallory")
     with client:
@@ -273,14 +265,12 @@ def test_s12_ordinary_user_cannot_overwrite_a_template():
         assert res.status_code == 403
 
 
-@pytest.mark.xfail(strict=True, reason="S12: listing templates needs no login")
 def test_s12_listing_templates_needs_login():
     client = TestClient(main.app)
     with client:
         assert client.get("/api/templates").status_code == 401
 
 
-@pytest.mark.xfail(strict=True, reason="S14: Now reveals 'encrypted' before checking membership")
 def test_s14_now_does_not_reveal_an_encrypted_project_to_outsiders():
     owner = _login("ct-owen")
     with owner:

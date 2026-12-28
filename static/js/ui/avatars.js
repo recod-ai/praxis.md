@@ -1,5 +1,6 @@
 // ui/avatars.js — avatars and people chips
 
+import { escapeAttr } from "../core/dom.js";
 import { displayNameFor, userProfiles } from "../core/session.js";
 
 // --- avatars: a real photo when the user has set one (see the profile
@@ -23,9 +24,9 @@ export function avatarHTML(name, extraClass) {
   const profile = userProfiles[name];
   const title = profile && profile.full_name ? `${profile.full_name} (${name})` : name;
   if (profile && profile.photo) {
-    return `<span class="avatar avatar-photo ${extraClass || ""}" title="${title}"><img src="${profile.photo}" alt="${name}" /></span>`;
+    return `<span class="avatar avatar-photo ${extraClass || ""}" title="${escapeAttr(title)}"><img src="${escapeAttr(profile.photo)}" alt="${escapeAttr(name)}" /></span>`;
   }
-  return `<span class="avatar ${extraClass || ""}" style="background:${avatarColor(name)}" title="${title}">${initialsFor(name)}</span>`;
+  return `<span class="avatar ${extraClass || ""}" style="background:${avatarColor(name)}" title="${escapeAttr(title)}">${escapeAttr(initialsFor(name))}</span>`;
 }
 
 function peopleHTML(item) {

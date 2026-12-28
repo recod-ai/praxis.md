@@ -136,9 +136,9 @@ function badgesHTML(item) {
   if (item.status) {
     const bg = statusColorFor(item.status);
     const style = bg ? ` style="background:${bg};color:${readableTextOn(bg)}"` : "";
-    badges.push(`<span class="badge badge-status"${style}>${item.status}</span>`);
+    badges.push(`<span class="badge badge-status"${style}>${escapeAttr(item.status)}</span>`);
   }
-  for (const tag of item.tags || []) badges.push(`<span class="badge">${tag}</span>`);
+  for (const tag of item.tags || []) badges.push(`<span class="badge">${escapeAttr(tag)}</span>`);
   return badges.join("");
 }
 

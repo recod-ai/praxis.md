@@ -35,8 +35,14 @@ STATE_DB = Path(_get("PRAXIS_STATE_DB") or WORKSPACE_DIR.parent / "state.db")
 MAX_UPLOAD_MB = int(_get("PRAXIS_MAX_UPLOAD_MB", "25"))
 
 # --- sessions and login ---
-SESSION_SECRET = _get("PRAXIS_SESSION_SECRET", "dev-only-insecure-secret")
+DEV_SESSION_SECRET = "dev-only-insecure-secret"
+SESSION_SECRET = _get("PRAXIS_SESSION_SECRET", DEV_SESSION_SECRET)
 AUTH_MODE = _get("PRAXIS_AUTH_MODE", "dev")  # "dev" (type a username) or "oidc" (metroon)
+# Usernames, comma-separated, allowed to edit the global item templates (S12).
+# The session cookie is sent over HTTPS only (S11): on by default in OIDC mode,
+# which is how praxis.md runs in production; PRAXIS_SECURE_COOKIE=0/1 overrides.
+SECURE_COOKIE = _get("PRAXIS_SECURE_COOKIE", "1" if AUTH_MODE == "oidc" else "0") == "1"
+SITE_ADMINS = frozenset(u.strip() for u in _get("PRAXIS_SITE_ADMINS").split(",") if u.strip())
 
 # --- metroon (identity provider) ---
 METROON_URL = _get("PRAXIS_METROON_URL")  # server-to-server

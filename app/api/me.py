@@ -3,7 +3,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from .. import config, scopes, git_store, state_db, vault
+from .. import config, scopes, git_store, settings, state_db, vault
 from ..api.deps import (  # noqa: F401 - moved from main.py
     get_current_user,
     require_kb_access,
@@ -198,8 +198,7 @@ def my_tasks(user: str = Depends(get_current_user)):
     for slug in config.list_projects():
         if scopes.is_archived(scopes.project(slug)):
             continue
-        members = scopes.members(scopes.project(slug))
-        if members and user not in members:
+        if not scopes.can_access(scopes.project(slug), user):
             continue
         try:
             items = _list_items(config.project_dir(slug))
@@ -225,8 +224,7 @@ def my_investigations_to_close(user: str = Depends(get_current_user)):
     for slug in config.list_projects():
         if scopes.is_archived(scopes.project(slug)) or not config.is_research_project(slug):
             continue
-        members = scopes.members(scopes.project(slug))
-        if members and user not in members:
+        if not scopes.can_access(scopes.project(slug), user):
             continue
         try:
             items = _list_items(config.project_dir(slug))
@@ -260,6 +258,12 @@ def my_personal_project(user: str = Depends(get_current_user)):
     return {"slug": slug, "name": scopes.name(scopes.project(slug))}
 
 
+@router.get("/api/me")
+def me(user: str = Depends(get_current_user)):
+    """Who is signed in and what the site lets them do beyond their scopes."""
+    return {"user": user, "site_admin": user in settings.SITE_ADMINS}
+
+
 @router.get("/api/me/now")
 def now_get(user: str = Depends(get_current_user)):
     items = [v for v in (_now_view(r, user) for r in state_db.now_list(user)) if v]
@@ -268,6 +272,9 @@ def now_get(user: str = Depends(get_current_user)):
 
 @router.post("/api/me/now")
 def now_add(req: NowAddRequest, user: str = Depends(get_current_user)):
+    # membership first: an outsider learns nothing, not even that it is encrypted (S14)
+    if req.project not in config.list_projects() or not scopes.can_access(scopes.project(req.project), user):
+        raise HTTPException(404, "Project not found")
     if vault.has_vault(req.project):
         raise HTTPException(400, "Encrypted projects can't be used in Now.")
     if not _project_visible(req.project, user):
@@ -326,6 +333,11 @@ def request_accept(request_id: int, user: str = Depends(get_current_user)):
         state_db.request_delete(request_id)
         raise HTTPException(409, "That status no longer exists.")
     slug = row["project"]
+    # the same gate as a header save from the editor (S13): the owner must
+    # still be an editor of the project, not demoted to guest or removed
+    scope = scopes.project(slug)
+    if not scopes.can_access(scope, user) or not scopes.can_edit(scope, user):
+        raise HTTPException(403, "You no longer have edit access to this project.")
     _save_header(
         config.project_dir(slug),
         row["task_id"],

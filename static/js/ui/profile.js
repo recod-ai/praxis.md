@@ -1,6 +1,6 @@
 // ui/profile.js — the profile dialog (full name, photo)
 
-import { closeOnBackdropClick } from "../core/dom.js";
+import { closeOnBackdropClick, escapeAttr } from "../core/dom.js";
 import {
   authMode, currentUser, currentUserAvatar, currentUserLabel, displayNameFor, loadUserProfiles,
   metroonProfileUrl, sessionUser, userProfiles,
@@ -25,7 +25,7 @@ const MAX_PHOTO_BYTES = 2 * 1024 * 1024; // keeps each user's profile .yml small
 let pendingPhotoDataUri = null; // full-replace, like the header form: preloaded with the current value, resent as-is unless changed
 
 function renderPhotoPreview() {
-  profilePhotoPreview.innerHTML = pendingPhotoDataUri ? `<img src="${pendingPhotoDataUri}" alt="" />` : "";
+  profilePhotoPreview.innerHTML = pendingPhotoDataUri ? `<img src="${escapeAttr(pendingPhotoDataUri)}" alt="" />` : "";
   profileRemovePhotoBtn.hidden = !pendingPhotoDataUri;
 }
 

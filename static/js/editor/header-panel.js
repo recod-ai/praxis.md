@@ -1,5 +1,6 @@
 // editor/header-panel.js — the structured header panel: status, dates, people, tags, parent
 
+import { escapeAttr } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { displayNameFor } from "../core/session.js";
 import { currentRoleForScope, itemsBaseUrl } from "../core/scope.js";
@@ -21,8 +22,8 @@ export function renderMetaSummary(meta) {
     return;
   }
   metaSummary.innerHTML =
-    `<span class="meta-title type-title-m">${meta.title || meta.id}</span>` +
-    `<span class="meta-id">${meta.type === "task" && isResearchScope() ? itemKind(meta) : meta.type} · ${meta.id}</span>`;
+    `<span class="meta-title type-title-m">${escapeAttr(meta.title || meta.id)}</span>` +
+    `<span class="meta-id">${escapeAttr(meta.type === "task" && isResearchScope() ? itemKind(meta) : meta.type)} · ${escapeAttr(meta.id)}</span>`;
 }
 
 // --- header panel: status/due_date/assigned_to/tags/parent, structured —
@@ -75,7 +76,7 @@ function tagsUrl() {
 function renderTagChips() {
   const tags = currentItemMeta.tags || [];
   headerTagsChips.innerHTML = tags
-    .map((t) => `<span class="tag-chip">${t}${headerEditable ? `<button type="button" data-tag="${t}">&times;</button>` : ""}</span>`)
+    .map((t) => `<span class="tag-chip">${escapeAttr(t)}${headerEditable ? `<button type="button" data-tag="${escapeAttr(t)}">&times;</button>` : ""}</span>`)
     .join("");
   for (const btn of headerTagsChips.querySelectorAll("button")) {
     btn.addEventListener("click", () => {
@@ -86,7 +87,7 @@ function renderTagChips() {
   }
   headerTagsDatalist.innerHTML = projectTagsCache
     .filter((t) => !tags.includes(t))
-    .map((t) => `<option value="${t}"></option>`)
+    .map((t) => `<option value="${escapeAttr(t)}"></option>`)
     .join("");
 }
 
@@ -107,7 +108,7 @@ function addTagFromInput() {
 export function renderAssignedChips() {
   const assigned = currentItemMeta.assigned_to || [];
   headerAssignedChips.innerHTML = assigned
-    .map((u) => `<span class="tag-chip">${avatarHTML(u)} ${displayNameFor(u)}${headerEditable ? `<button type="button" data-user="${u}">&times;</button>` : ""}</span>`)
+    .map((u) => `<span class="tag-chip">${avatarHTML(u)} ${escapeAttr(displayNameFor(u))}${headerEditable ? `<button type="button" data-user="${escapeAttr(u)}">&times;</button>` : ""}</span>`)
     .join("");
   for (const btn of headerAssignedChips.querySelectorAll("button")) {
     btn.addEventListener("click", () => {
@@ -148,13 +149,13 @@ function renderParentControl(meta) {
     candidates = candidates.filter((i) => itemKind(i) === "investigation");
   }
   headerParentSelect.innerHTML = '<option value="">— none —</option>' +
-    candidates.map((i) => `<option value="${i.id}"${i.id === meta.parent ? " selected" : ""}>${i.title || i.id}</option>`).join("");
+    candidates.map((i) => `<option value="${escapeAttr(i.id)}"${i.id === meta.parent ? " selected" : ""}>${escapeAttr(i.title || i.id)}</option>`).join("");
   headerParentOpenBtn.hidden = !meta.parent;
 }
 
 export function renderLinkList(container, items, emptyHint) {
   container.innerHTML = items.length
-    ? items.map((c) => `<button type="button" class="child-link" data-id="${c.id}">${c.status ? `[${c.status}] ` : ""}${c.title || c.id}</button>`).join("")
+    ? items.map((c) => `<button type="button" class="child-link" data-id="${escapeAttr(c.id)}">${c.status ? `[${escapeAttr(c.status)}] ` : ""}${escapeAttr(c.title || c.id)}</button>`).join("")
     : `<span class="header-empty-hint">${emptyHint}</span>`;
   for (const btn of container.querySelectorAll(".child-link")) {
     btn.addEventListener("click", () => openItem(btn.dataset.id));
@@ -195,7 +196,7 @@ export async function renderHeaderPanel(meta, canEditHeader) {
   headerAssignedLabel.textContent = isTask ? "Assigned to" : "Users";
   renderAssignedChips();
 
-  headerOwner.innerHTML = meta.owner ? avatarHTML(meta.owner, "avatar-owner") + ` ${displayNameFor(meta.owner)}` : "";
+  headerOwner.innerHTML = meta.owner ? avatarHTML(meta.owner, "avatar-owner") + ` ${escapeAttr(displayNameFor(meta.owner))}` : "";
 
   if (isTask) {
     renderStatusOptions(state.scope.type === "project" ? effectiveKind(meta) : null, meta.status);

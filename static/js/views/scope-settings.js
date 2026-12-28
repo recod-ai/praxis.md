@@ -201,7 +201,7 @@ export async function renderMembers() {
     const name = displayNameFor(username);
     row.innerHTML = avatarHTML(username) +
       `<span class="member-name">${escapeAttr(name)}${name !== username ? ` <span class="muted">${escapeAttr(username)}</span>` : ""}</span>` +
-      `<span class="badge badge-status">${role}</span>`;
+      `<span class="badge badge-status">${escapeAttr(role)}</span>`;
 
     if (isAdmin) {
       const roleSelect = document.createElement("select");
@@ -242,7 +242,9 @@ export async function renderMembers() {
   }
   if (!usernames.length) {
     const label = state.scope.type === "kb" ? "note base" : "project";
-    membersList.innerHTML = `<p>No members — this ${label} is open to anyone right now (see docs/design/schema.md#permissions).</p>`;
+    membersList.innerHTML = data.open
+      ? `<p>No members — this ${label} is open to anyone right now; adding a member closes it (see docs/design/schema.md#permissions).</p>`
+      : `<p>No members.</p>`;
   }
 }
 

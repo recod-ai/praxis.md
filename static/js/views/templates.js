@@ -1,6 +1,6 @@
 // views/templates.js — templates: picker and editor
 
-import { closeOnBackdropClick } from "../core/dom.js";
+import { closeOnBackdropClick, escapeAttr } from "../core/dom.js";
 import { createMarkdownEditor } from "../editor/markdown-editor.js";
 import { newArtifactType, newTemplate, pendingCreateKind, pendingCreateType } from "./create.js";
 
@@ -12,12 +12,21 @@ function templateTypeKey() {
 // --- template picker + its create/edit dialog (a template is global, not
 // scoped to a project/kb — see docs/design/schema.md#templates) ---
 
+// Only site admins change templates (PRAXIS_SITE_ADMINS, S12): asked once per page load.
+let siteAdmin = null;
+
 export async function refreshTemplateOptions(selectName) {
+  if (siteAdmin === null) {
+    const me = await fetch("/api/me");
+    siteAdmin = me.ok && (await me.json()).site_admin === true;
+    document.getElementById("template-new-btn").hidden = !siteAdmin;
+    templateEditBtn.hidden = !siteAdmin;
+  }
   const res = await fetch("/api/templates");
   const data = await res.json();
   const options = data[templateTypeKey()] || [];
   newTemplate.innerHTML = '<option value="">— none —</option>' +
-    options.map((name) => `<option value="${name}">${name}</option>`).join("");
+    options.map((name) => `<option value="${escapeAttr(name)}">${escapeAttr(name)}</option>`).join("");
   if (selectName && options.includes(selectName)) newTemplate.value = selectName;
   templateEditBtn.disabled = !newTemplate.value;
 }

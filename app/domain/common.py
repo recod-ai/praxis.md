@@ -61,3 +61,25 @@ def _refuse_inside_submodule(root: Path, safe_path: str) -> None:
     for key in config.read_submodules_registry(root):
         if safe_path == key or safe_path.startswith(key + "/"):
             raise HTTPException(400, "That folder is a git repository — add to it from its own folder view.")
+
+
+# A sandboxed, script-free document for any user-supplied file opened on its
+# own URL (S9): an SVG or HTML upload must not run script on praxis.md's
+# origin. PDFs are the exception: the browser's PDF viewer refuses a
+# sandboxed document, and a PDF cannot script the page that embeds it.
+USER_FILE_CSP = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox"
+
+
+def user_file_headers(media_type: str) -> dict[str, str]:
+    headers = {"X-Content-Type-Options": "nosniff"}
+    if media_type != "application/pdf":
+        headers["Content-Security-Policy"] = USER_FILE_CSP
+    return headers
+
+
+def _check_object_id(value: str, what: str) -> None:
+    """A git object id from the client (a commit to restore, a blob version to
+    merge from) must be hex before it reaches git: `HEAD~1`, `main` or
+    `--option` must never be read as a revision (S10)."""
+    if not re.fullmatch(r"[0-9a-f]{7,64}", value or ""):
+        raise HTTPException(400, f"Invalid {what}.")

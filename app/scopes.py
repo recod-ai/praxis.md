@@ -7,8 +7,11 @@ is the one place that reads and writes those shared settings, for either kind.
 Project-only settings (statuses, research workflow, vault salt) stay in
 config.py.
 
-An empty or missing `members` map means the scope is open to everyone, who
-then acts as admin (spec/07 S4 plans to make that an explicit flag).
+A scope is open to every logged-in user, who then acts as admin, only when its
+config says `open: true` (S4). An empty `members` map on its own means nobody
+has access: removing members can never open a scope. Scopes that were open the
+old way (no members) get the flag once, at startup (migrate_open_flag). An open
+scope has no members; adding the first one closes it.
 """
 
 from dataclasses import dataclass
@@ -116,6 +119,10 @@ def set_archived(scope: Scope, archived: bool) -> None:
 # --- members and roles ---
 
 
+class LastAdminError(ValueError):
+    """A change would leave a closed scope without any admin (S5)."""
+
+
 def member_roles(scope: Scope) -> dict[str, str]:
     return dict(read_config(scope).get("members") or {})
 
@@ -124,12 +131,19 @@ def members(scope: Scope) -> list[str]:
     return list(member_roles(scope).keys())
 
 
+def is_open(scope: Scope) -> bool:
+    return read_config(scope).get("open") is True
+
+
+def can_access(scope: Scope, username: str) -> bool:
+    return is_open(scope) or username in member_roles(scope)
+
+
 def role(scope: Scope, username: str) -> str:
-    """A member's role. In an open scope (no members) everyone is admin."""
-    roles = member_roles(scope)
-    if not roles:
+    """A member's role. In an open scope everyone is admin."""
+    if is_open(scope):
         return "admin"
-    return roles.get(username, config.DEFAULT_ROLE)
+    return member_roles(scope).get(username, config.DEFAULT_ROLE)
 
 
 def is_admin(scope: Scope, username: str) -> bool:
@@ -140,16 +154,41 @@ def can_edit(scope: Scope, username: str) -> bool:
     return role(scope, username) in ("admin", "editor")
 
 
-def set_member_role(scope: Scope, username: str, new_role: str) -> dict[str, str]:
+def _check_has_admin(roles: dict[str, str]) -> None:
+    if "admin" not in roles.values():
+        raise LastAdminError("A project or note base needs at least one admin: make someone else admin first.")
+
+
+def set_member_role(scope: Scope, username: str, new_role: str, acting_user: str | None = None) -> dict[str, str]:
+    """Adds or changes a member. In an open scope this is the first member and
+    the scope closes; the acting user joins as admin unless already listed,
+    so nobody locks themselves out by adding someone else."""
     if new_role not in config.VALID_ROLES:
         raise ValueError(f"Invalid role: {new_role!r} (must be one of {config.VALID_ROLES})")
     roles = member_roles(scope)
     roles[username] = new_role
-    _update(scope, members=roles)
+    if is_open(scope) and acting_user and acting_user not in roles:
+        roles[acting_user] = "admin"
+    _check_has_admin(roles)
+    _update(scope, members=roles, open=None)
     return roles
 
 
 def remove_member(scope: Scope, username: str) -> dict[str, str]:
     roles = {u: r for u, r in member_roles(scope).items() if u != username}
+    if not is_open(scope):
+        _check_has_admin(roles)
     _update(scope, members=roles)
     return roles
+
+
+def migrate_open_flag() -> list[Scope]:
+    """Gives `open: true` to every scope that was open the old way (no
+    members and no flag), so it stays open; returns the scopes changed."""
+    changed = []
+    for scope in [project(s) for s in config.list_projects()] + [kb(s) for s in config.list_knowledge_bases()]:
+        cfg = read_config(scope)
+        if not cfg.get("members") and "open" not in cfg:
+            _update(scope, open=True)
+            changed.append(scope)
+    return changed

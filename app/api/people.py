@@ -1,7 +1,6 @@
 """People: accounts, the metroon directory, profiles, and turning an email or username into a member."""
 
 import logging
-import re
 import time
 
 import httpx
@@ -312,9 +311,6 @@ def sync_profile_from_metroon(req: ProfileSyncRequest, request: Request):
     return {"synced": True, "username": username}
 
 
-USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
-
-
 def _member_username(req: MemberRequest) -> str:
     """Who a member add is about, under the caller's git lock. An email
     resolves to the account already linked to it, or provisions one (named
@@ -334,6 +330,6 @@ def _member_username(req: MemberRequest) -> str:
     username = (req.username or "").strip()
     if not username:
         raise HTTPException(400, "Pick someone to add.")
-    if username not in config.list_known_users() and not USERNAME_RE.match(username):
+    if username not in config.list_known_users() and not config.is_valid_username(username):
         raise HTTPException(400, f"Invalid username: {username!r} (lowercase letters, digits, '.', '_' or '-').")
     return username

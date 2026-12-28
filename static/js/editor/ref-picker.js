@@ -1,6 +1,6 @@
 // editor/ref-picker.js — pickers that insert a [[note]] reference or an attachment
 
-import { closeOnBackdropClick } from "../core/dom.js";
+import { closeOnBackdropClick, escapeAttr } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { attachFileBtn, attachNoteBtn, cm } from "./editor.js";
 import { attachmentIconFor, attachmentsBaseUrl, attachmentUrl } from "../views/notes.js";
@@ -27,7 +27,7 @@ function renderRefPickerList(filterText) {
   for (const item of matches.slice(0, 50)) {
     const row = document.createElement("div");
     row.className = "ref-picker-row";
-    row.innerHTML = `<span>${item.title || item.id}</span><span class="ref-picker-id">${item.id}</span>`;
+    row.innerHTML = `<span>${escapeAttr(item.title || item.id)}</span><span class="ref-picker-id">${escapeAttr(item.id)}</span>`;
     row.addEventListener("click", () => {
       cm.replaceSelection(`[[${item.id}]]`);
       refPickerDialog.close();
@@ -61,7 +61,7 @@ async function renderAttachmentPickerList(filterText) {
   for (const att of matches) {
     const row = document.createElement("div");
     row.className = "ref-picker-row";
-    row.innerHTML = `<span>${att.filename}</span>`;
+    row.innerHTML = `<span>${escapeAttr(att.filename)}</span>`;
     row.addEventListener("click", () => {
       const url = attachmentUrl(att);
       const isImage = attachmentIconFor(att.filename) !== "picture_as_pdf";

@@ -9,7 +9,7 @@ from fastapi import HTTPException
 
 from .. import config, scopes, git_store, index, storage
 from ..permissions import check_body_save, check_folder_write, check_header_save
-from .common import _is_project_scope, _notes_root, _publish_item_changed, _refuse_inside_submodule, _role_for_scope, _sanitize_relpath
+from .common import _check_object_id, _is_project_scope, _notes_root, _publish_item_changed, _refuse_inside_submodule, _role_for_scope, _sanitize_relpath
 from ..models import CreateRequest, HeaderUpdateRequest, RenameRequest, SaveRequest, TransferOwnerRequest, _check_priority
 
 
@@ -149,10 +149,10 @@ def _create_item(scope_dir: Path, req: CreateRequest, project_slug: str | None, 
 
         if req.template:
             tpl_dir = config.template_dir_for(req.type, kind)
-            tpl_path = config.TEMPLATES_DIR / tpl_dir / req.template
-            if not tpl_path.exists():
-                raise HTTPException(404, f"Template not found: {tpl_dir}/{req.template}")
-            body = tpl_path.read_text(encoding="utf-8")
+            try:
+                body = config.get_template(tpl_dir, req.template)
+            except FileNotFoundError:
+                raise HTTPException(404, f"Template not found: {tpl_dir}/{req.template}") from None
         else:
             body = config.DEFAULT_ITEM_BODY
 
@@ -228,6 +228,8 @@ def _save_item(scope_dir: Path, item_id: str, req: SaveRequest, acting_user: str
     clean merge is committed like any other save; a real conflict raises
     409 with the conflict markers instead of writing anything — see
     docs/design/schema.md#versioning."""
+    if req.base_version:  # empty or missing: last write wins, as before
+        _check_object_id(req.base_version, "base version")
     content_dir, git_root = config.resolve_scope(scope_dir)
     with git_store.LOCK:
         path = index.find_path_by_id(content_dir, item_id)
@@ -420,6 +422,7 @@ def _restore_item(scope_dir: Path, item_id: str, sha: str, acting_user: str) -> 
     an ordinary save (old body, current version as base_version) rather
     than rewriting history, so it goes through the exact same permission
     check and concurrent-edit safety net as any other save."""
+    _check_object_id(sha, "commit id")
     content_dir, git_root = config.resolve_scope(scope_dir)
     path = index.find_path_by_id(content_dir, item_id)
     if path is None:

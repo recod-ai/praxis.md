@@ -32,6 +32,7 @@ GET /api/knowledge-bases/{slug}/submodule-file
 GET /api/knowledge-bases/{slug}/submodule-files
 GET /api/knowledge-bases/{slug}/submodule-history
 GET /api/knowledge-bases/{slug}/tags
+GET /api/me
 GET /api/me/now
 GET /api/me/personal-project
 GET /api/me/requests

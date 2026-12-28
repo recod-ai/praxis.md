@@ -35,7 +35,7 @@ function renderEvidenceChips() {
 
 export function renderStatusOptions(kind, selected) {
   headerStatus.innerHTML = statusesFor(kind)
-    .map((s) => `<option value="${s}"${s === selected ? " selected" : ""}>${s}</option>`)
+    .map((s) => `<option value="${escapeAttr(s)}"${s === selected ? " selected" : ""}>${escapeAttr(s)}</option>`)
     .join("");
   updateHeaderStatusColor();
 }

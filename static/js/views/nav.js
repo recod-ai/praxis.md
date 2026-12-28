@@ -1,5 +1,6 @@
 // views/nav.js — the sidebar navigation tree and scope selection
 
+import { escapeAttr } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { currentUser } from "../core/session.js";
 import { currentRoleForScope } from "../core/scope.js";
@@ -30,8 +31,8 @@ const navArchived = document.getElementById("nav-archived");
 // built here), in the same Material Symbols family as every other icon in
 // the app rather than a raw emoji.
 function groupToggleHTML(icon, name, expanded) {
-  return `<span class="material-symbols-outlined icon-inline" aria-hidden="true">${icon}</span>` +
-    `<span class="nav-item-label">${name}</span>` +
+  return `<span class="material-symbols-outlined icon-inline" aria-hidden="true">${escapeAttr(icon)}</span>` +
+    `<span class="nav-item-label">${escapeAttr(name)}</span>` +
     `<span class="material-symbols-outlined icon-inline" aria-hidden="true">${expanded ? "expand_more" : "chevron_right"}</span>`;
 }
 
@@ -185,8 +186,8 @@ function renderArchivedNav(projects, kbs) {
     const btn = document.createElement("button");
     btn.className = "nav-item nav-project-toggle nav-archived-item";
     const icon = e.icon || (e.kind === "kb" ? "menu_book" : "folder");
-    btn.innerHTML = `<span class="material-symbols-outlined icon-inline" aria-hidden="true">${icon}</span>` +
-      `<span class="nav-item-label">${e.name || e.slug}</span>`;
+    btn.innerHTML = `<span class="material-symbols-outlined icon-inline" aria-hidden="true">${escapeAttr(icon)}</span>` +
+      `<span class="nav-item-label">${escapeAttr(e.name || e.slug)}</span>`;
     const firstBoard = e.research ? "investigations" : "tasks";
     btn.dataset.type = e.kind === "kb" ? "kb-knowledge" : `project-${firstBoard}`;
     btn.dataset.slug = e.slug;

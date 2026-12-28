@@ -30,7 +30,9 @@ export async function renderEncryptionSection(isAdmin) {
   }
   const { encrypted, open } = await res.json();
   if (!encrypted) {
-    encryptionStatusText.textContent = "This project's content isn't encrypted yet — anyone with server/disk access can read it directly.";
+    // S7: say plainly what encrypting does not undo
+    encryptionStatusText.textContent = "This project's content isn't encrypted yet — anyone with server/disk access can read it directly. " +
+      "Encrypting protects what is written from then on: earlier versions stay readable in the server's history and in the archeion mirror.";
     encryptProjectBtn.hidden = false;
     lockProjectBtn.hidden = true;
   } else {
@@ -46,7 +48,7 @@ export async function renderEncryptionSection(isAdmin) {
 // in the order these statements had in the old single app.js.
 export function init() {
   encryptProjectBtn.addEventListener("click", async () => {
-    if (!confirm(`Encrypt "${state.scopeConfig.name || state.scope.slug}"? A password will be generated and shown once — save it, because there's no way to recover the content without it.`)) return;
+    if (!confirm(`Encrypt "${state.scopeConfig.name || state.scope.slug}"? A password will be generated and shown once — save it, because there's no way to recover the content without it.\n\nEarlier versions are not erased: they stay in the server's history and in the archeion mirror.`)) return;
     encryptProjectBtn.disabled = true;
     const res = await fetch(`/api/projects/${state.scope.slug}/encrypt`, { method: "POST" });
     encryptProjectBtn.disabled = false;

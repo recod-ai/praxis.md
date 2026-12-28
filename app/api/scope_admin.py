@@ -200,7 +200,7 @@ def list_projects(user: str = Depends(get_current_user)):
         if config.is_personal_project(slug):
             continue
         members = scopes.members(scopes.project(slug))
-        if members and user not in members:
+        if not scopes.can_access(scopes.project(slug), user):
             continue
         result.append({
             "slug": slug,
@@ -230,7 +230,7 @@ def list_knowledge_bases(user: str = Depends(get_current_user)):
     result = []
     for slug in config.list_knowledge_bases():
         members = scopes.members(scopes.kb(slug))
-        if members and user not in members:
+        if not scopes.can_access(scopes.kb(slug), user):
             continue
         result.append({
             "slug": slug,
@@ -263,6 +263,7 @@ def project_config(slug: str, user: str = Depends(require_project_access)):
         } if research else None,
         "personal": config.is_personal_project(slug),
         "members": scopes.member_roles(scopes.project(slug)),
+        "open": scopes.is_open(scopes.project(slug)),
         "role": scopes.role(scopes.project(slug), user),
         "archived": scopes.is_archived(scopes.project(slug)),
     }
@@ -338,6 +339,20 @@ def project_delete(slug: str, req: DeleteScopeRequest, user: str = Depends(requi
     return _delete_project(slug, req, user)
 
 
+def _set_role_or_409(scope: scopes.Scope, username: str, role: str, acting_user: str) -> dict[str, str]:
+    try:
+        return scopes.set_member_role(scope, username, role, acting_user)
+    except scopes.LastAdminError as e:
+        raise HTTPException(409, str(e)) from None
+
+
+def _remove_or_409(scope: scopes.Scope, username: str) -> dict[str, str]:
+    try:
+        return scopes.remove_member(scope, username)
+    except scopes.LastAdminError as e:
+        raise HTTPException(409, str(e)) from None
+
+
 @router.post("/api/projects/{slug}/members")
 def add_project_member(slug: str, req: MemberRequest, user: str = Depends(require_project_admin)):
     if config.is_personal_project(slug):
@@ -345,15 +360,10 @@ def add_project_member(slug: str, req: MemberRequest, user: str = Depends(requir
     if req.role not in config.VALID_ROLES:
         raise HTTPException(400, f"Invalid role: {req.role!r} (must be one of {config.VALID_ROLES})")
     with git_store.LOCK:
-        # a project with no members configured is open to anyone (everyone acts
-        # as admin — see get_role); adding the *first* real member flips that to
-        # "only these people", which would otherwise lock out the admin doing it
-        # if they added someone else without also adding themselves
-        was_open = not scopes.members(scopes.project(slug))
+        # adding the first member closes an open project; the admin doing it
+        # joins as admin (see scopes.set_member_role)
         username = _member_username(req)
-        roles = scopes.set_member_role(scopes.project(slug), username, req.role)
-        if was_open and user not in roles:
-            roles = scopes.set_member_role(scopes.project(slug), user, "admin")
+        roles = _set_role_or_409(scopes.project(slug), username, req.role, user)
         git_store.commit_all(config.WORKSPACE_DIR, f"Add {username} to {slug}", user)
     _sync_project_collaborators_to_archeion(slug)
     _sync_submodule_collaborators(config.project_dir(slug))
@@ -365,7 +375,7 @@ def remove_project_member(slug: str, username: str, user: str = Depends(require_
     if config.is_personal_project(slug):
         raise HTTPException(400, "This is a personal project — its only member can't be removed.")
     with git_store.LOCK:
-        roles = scopes.remove_member(scopes.project(slug), username)
+        roles = _remove_or_409(scopes.project(slug), username)
         git_store.commit_all(config.WORKSPACE_DIR, f"Remove {username} from {slug}", user)
     _sync_project_collaborators_to_archeion(slug)
     _sync_submodule_collaborators(config.project_dir(slug))
@@ -425,6 +435,7 @@ def kb_config(slug: str, user: str = Depends(require_kb_access)):
         "name": scopes.name(scopes.kb(slug)),
         "icon": scopes.icon(scopes.kb(slug)),
         "members": scopes.member_roles(scopes.kb(slug)),
+        "open": scopes.is_open(scopes.kb(slug)),
         "role": scopes.role(scopes.kb(slug), user),
         "archived": scopes.is_archived(scopes.kb(slug)),
     }
@@ -459,13 +470,8 @@ def add_kb_member(slug: str, req: MemberRequest, user: str = Depends(require_kb_
     if req.role not in config.VALID_ROLES:
         raise HTTPException(400, f"Invalid role: {req.role!r} (must be one of {config.VALID_ROLES})")
     with git_store.LOCK:
-        # same safeguard as add_project_member: don't let enabling membership on
-        # a previously-open note base lock out the admin who just turned it on
-        was_open = not scopes.members(scopes.kb(slug))
         username = _member_username(req)
-        roles = scopes.set_member_role(scopes.kb(slug), username, req.role)
-        if was_open and user not in roles:
-            roles = scopes.set_member_role(scopes.kb(slug), user, "admin")
+        roles = _set_role_or_409(scopes.kb(slug), username, req.role, user)
         git_store.commit_all(config.WORKSPACE_DIR, f"Add {username} to {slug}", user)
     _sync_kb_collaborators_to_archeion(slug)
     _sync_submodule_collaborators(config.kb_dir(slug))
@@ -475,7 +481,7 @@ def add_kb_member(slug: str, req: MemberRequest, user: str = Depends(require_kb_
 @router.delete("/api/knowledge-bases/{slug}/members/{username}")
 def remove_kb_member(slug: str, username: str, user: str = Depends(require_kb_admin)):
     with git_store.LOCK:
-        roles = scopes.remove_member(scopes.kb(slug), username)
+        roles = _remove_or_409(scopes.kb(slug), username)
         git_store.commit_all(config.WORKSPACE_DIR, f"Remove {username} from {slug}", user)
     _sync_kb_collaborators_to_archeion(slug)
     _sync_submodule_collaborators(config.kb_dir(slug))

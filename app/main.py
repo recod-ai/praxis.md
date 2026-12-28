@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import config, git_store, index, settings, vault
+from . import config, git_store, index, scopes, settings, vault
 from .api import (
     auth,
     me,
@@ -39,6 +39,13 @@ async def _idle_sweep_loop() -> None:
             vault.sweep_idle(on_before_wipe=git_store.forget_repo)
 
 
+def _migrate_open_flag() -> None:
+    """Scopes open the old way (no members) keep being open, now explicitly (S4)."""
+    with git_store.LOCK:
+        if scopes.migrate_open_flag():
+            git_store.commit_all(config.WORKSPACE_DIR, "Mark open projects and note bases as open", "praxis")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     git_store.repo(config.WORKSPACE_DIR)  # create/open the shared workspace repo (note bases + unencrypted projects)
@@ -47,6 +54,7 @@ async def lifespan(app: FastAPI):
     index.rebuild_all()  # the index is a cache — always rebuilt fresh from the files at startup
     sweep_task = asyncio.create_task(_idle_sweep_loop())
     _migrate_personal_project_statuses()
+    _migrate_open_flag()
     migrated = _migrate_projects_to_research()
     asyncio.get_running_loop().run_in_executor(None, _backfill_archeion_mirrors)
     for slug in migrated:
@@ -59,13 +67,15 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="praxis.md", lifespan=lifespan)
 
-# Dev-only default — override with a real secret via PRAXIS_SESSION_SECRET
-# before this ever runs anywhere but a single developer's machine; it's
-# what signs the session cookie.
+# The secret signs the session cookie: whoever knows it can sign in as anyone.
+# The built-in one is for a developer's machine only (S11).
+if settings.AUTH_MODE == "oidc" and settings.SESSION_SECRET in ("", settings.DEV_SESSION_SECRET):
+    raise RuntimeError("PRAXIS_SESSION_SECRET must be set to a real secret in OIDC mode.")
 app.add_middleware(
     SessionMiddleware,
     secret_key=settings.SESSION_SECRET,
     same_site="lax",
+    https_only=settings.SECURE_COOKIE,
 )
 
 

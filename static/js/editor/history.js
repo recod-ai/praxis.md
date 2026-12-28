@@ -58,8 +58,14 @@ async function openHistoryDialog() {
     row.className = "history-entry";
     const meta = document.createElement("div");
     meta.className = "history-entry-meta";
-    meta.innerHTML = `<div class="history-entry-message">${c.message}</div>` +
-      `<div class="history-entry-sub">${c.author} · ${formatHistoryDate(c.date)}</div>`;
+    // commit messages carry user-supplied names and titles: text, never markup (S8)
+    const message = document.createElement("div");
+    message.className = "history-entry-message";
+    message.textContent = c.message;
+    const sub = document.createElement("div");
+    sub.className = "history-entry-sub";
+    sub.textContent = `${c.author} · ${formatHistoryDate(c.date)}`;
+    meta.append(message, sub);
     row.appendChild(meta);
     if (i > 0 && canRestore) { // the newest entry is already what's on disk — nothing to restore to
       const btn = document.createElement("button");

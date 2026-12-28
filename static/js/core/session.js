@@ -1,5 +1,6 @@
 // core/session.js — login, the signed-in user and user profiles
 
+import { escapeAttr } from "./dom.js";
 import { avatarHTML } from "../ui/avatars.js";
 import { loadNav } from "../views/nav.js";
 import { refreshHomeState } from "../views/now.js";
@@ -74,7 +75,7 @@ async function showLoginScreen() {
     // and a <select> would have nothing to offer at all; known usernames
     // still show up as autocomplete suggestions via this <datalist>
     loginKnownUsers.innerHTML = users
-      .map((u) => `<option value="${u.username}">${u.full_name ? `${u.full_name} (${u.username})` : ""}</option>`)
+      .map((u) => `<option value="${escapeAttr(u.username)}">${u.full_name ? escapeAttr(`${u.full_name} (${u.username})`) : ""}</option>`)
       .join("");
   }
 

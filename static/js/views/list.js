@@ -1,5 +1,6 @@
 // views/list.js — the list view and item cards
 
+import { escapeAttr } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { currentUser } from "../core/session.js";
 import { currentRoleForScope } from "../core/scope.js";
@@ -17,8 +18,8 @@ import { openCreateDialog } from "./create.js";
 function makeItemCard(item, canEdit) {
   const card = document.createElement("div");
   card.className = "item-card";
-  const dueBit = item.due_date ? `<span class="item-meta">due ${item.due_date}</span>` : "";
-  card.innerHTML = `<span class="item-title">${item.title || item.id}</span>${dueBit}` +
+  const dueBit = item.due_date ? `<span class="item-meta">due ${escapeAttr(item.due_date)}</span>` : "";
+  card.innerHTML = `<span class="item-title">${escapeAttr(item.title || item.id)}</span>${dueBit}` +
     researchLineHTML(item) + badgesRowHTML(item) + peopleRowHTML(item);
   card.addEventListener("click", () => openItem(item.id));
   if (item.type === "task" && state.scope && state.scope.type === "project") card.appendChild(makeCardActions(state.scope.slug, item, canEdit));
@@ -48,7 +49,7 @@ export async function renderListView() {
     const archived = isArchivedStatus(status);
     if (archived) section.classList.add("status-archived");
     const inStatus = tasks.filter((t) => t.status === status);
-    section.innerHTML = `<h2>${status}${archived ? " · archived" : ""} (${inStatus.length})</h2>`;
+    section.innerHTML = `<h2>${escapeAttr(status)}${archived ? " · archived" : ""} (${inStatus.length})</h2>`;
     // F06: reuse the same status colour and the same full-band weight the
     // Kanban column header uses (not just a thin accent), so List and
     // Kanban read as one dataset, only reorganized.

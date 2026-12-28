@@ -242,6 +242,8 @@ def get_session(request: Request):
 def login(req: LoginRequest, request: Request):
     if AUTH_MODE != "dev":
         raise HTTPException(404)
+    if not config.is_valid_username(req.username):
+        raise HTTPException(400, "Invalid username: lowercase letters, digits, '.', '_' or '-', starting with a letter or digit.")
     request.session["user"] = req.username
     return {"user": req.username}
 

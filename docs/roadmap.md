@@ -21,7 +21,7 @@ the security fixes land in the new modules; the contract tests of Phase 0 protec
 
 **Done when:** nothing is only on the laptop; the new tests pass against the current code.
 
-## Phase 1: security fixes (2–3 sessions)
+## Phase 1: security fixes — done 2026-12-27
 
 First the ones that allow file access, takeover or script injection, then the rest. One test per fix.
 
@@ -38,6 +38,11 @@ First the ones that allow file access, takeover or script injection, then the re
 | — | S7 | Decision, not code: state in the UI that encryption protects new content only, or purge history and mirror at encryption time. Recommend stating it for now. |
 
 **Done when:** every S item is fixed or has a written decision; spec/07 marks each one.
+
+Result: S1–S6 and S8–S14 fixed, S7 decided (stated in the UI). Testing S8 found a wider stored XSS — titles,
+names, tags and file names put into HTML unescaped across Home, lists, kanban, notes and the editor — fixed in
+the same pass. Tests: `tests/test_contract_phase1.py` (no xfail left), `tests/test_security_phase1.py`, and
+the S8 path in `tests/e2e/test_smoke.py`. Deployments must set `PRAXIS_SITE_ADMINS` for anyone to edit templates.
 
 ## Phase 2: restructure into modules — done 2026-12-27
 

@@ -1,13 +1,17 @@
 // core/render.js — Markdown + math rendering and [[ref]] links
 
 import { state } from "./state.js";
+import { escapeAttr } from "./dom.js";
+import { sanitizeNoteHtml } from "./sanitize.js";
 
 // An image's width, Obsidian-style, at the end of its alt text: ![plot|400](…)
 // is 400px wide, ![plot|50%](…) half the column. Without it an image is as
 // wide as it is, never wider than the column (see #preview img in style.css).
 const IMAGE_WIDTH_RE = /^(.*?)\s*\|\s*(\d{1,4}%?)\s*$/;
 
-export function renderMarkdownWithMath(source, sanitize) {
+// Every result is sanitized (S8): a note's own Markdown by default, a repository
+// file's with the sanitizer its caller passes.
+export function renderMarkdownWithMath(source, sanitize = sanitizeNoteHtml) {
   const mathBlocks = [];
   const stash = (expr, displayMode) => {
     mathBlocks.push({ expr, displayMode });
@@ -17,17 +21,16 @@ export function renderMarkdownWithMath(source, sanitize) {
   text = text.replace(/\$([^$\n]+?)\$/g, (_, expr) => stash(expr, false));
 
   let html = marked.parse(text);
-  // notes are written by the user in the editor; a file that came from a git
-  // repo (anyone with push access) is untrusted, so it's cleaned before the
-  // math — whose output we generate ourselves — goes in
-  if (sanitize) html = sanitize(html);
+  // cleaned before the math goes in: KaTeX's output is ours, and a sanitizer
+  // that knows nothing of MathML would strip it
+  html = sanitize(html);
 
   html = html.replace(/@@MATH(\d+)@@/g, (_, idx) => {
     const { expr, displayMode } = mathBlocks[Number(idx)];
     try {
       return katex.renderToString(expr, { displayMode, throwOnError: false });
     } catch (e) {
-      return `<code>${expr}</code>`;
+      return `<code>${escapeAttr(expr)}</code>`;
     }
   });
   return html;
@@ -40,7 +43,7 @@ export function linkifyReferences(html) {
   return html.replace(/\[\[([\w-]+)\]\]/g, (whole, id) => {
     const item = state.itemsCache.find((i) => i.id === id);
     if (!item) return `<span class="ref-broken" title="No item with this id in the current view">${whole}</span>`;
-    return `<a href="javascript:void(0)" class="ref-link" data-ref-id="${id}">${item.title || id}</a>`;
+    return `<a href="javascript:void(0)" class="ref-link" data-ref-id="${id}">${escapeAttr(item.title || id)}</a>`;
   });
 }
 

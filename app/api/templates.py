@@ -3,7 +3,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from .. import config, git_store
+from .. import config, git_store, settings
 from ..api.deps import (  # noqa: F401 - moved from main.py
     get_current_user,
     require_kb_access,
@@ -181,7 +181,7 @@ router = APIRouter()
 
 
 @router.get("/api/templates")
-def list_templates():
+def list_templates(user: str = Depends(get_current_user)):
     return {item_type: config.list_template_names(item_type) for item_type in config.VALID_TEMPLATE_TYPES}
 
 
@@ -196,13 +196,12 @@ def get_template(item_type: str, name: str, user: str = Depends(get_current_user
     return {"type": item_type, "name": name, "body": body}
 
 
-# Global, not scoped to a project/kb — same trust level the rest of this
-# app already gives any logged-in member (e.g. GET /api/directory, the
-# unauthenticated GET /api/templates above): templates are a shared,
-# collaborative resource, not anyone's private content, and there's no
-# site-admin concept anywhere else in this app to gate it behind instead.
+# Templates are global, shared by every scope, so only site admins
+# (PRAXIS_SITE_ADMINS) change them (S12); anyone logged in reads them.
 @router.put("/api/templates/{item_type}/{name}")
 def save_template(item_type: str, name: str, req: TemplateRequest, user: str = Depends(get_current_user)):
+    if user not in settings.SITE_ADMINS:
+        raise HTTPException(403, "Only site admins can change templates.")
     if item_type not in config.VALID_TEMPLATE_TYPES:
         raise HTTPException(404, f"No such template type: {item_type!r}")
     with git_store.LOCK:

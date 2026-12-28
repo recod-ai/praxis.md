@@ -71,7 +71,7 @@ export async function moveRepoEntry(fullPath, destFolder) {
 // Who last changed a file/folder in the repo: a praxis.md user (avatar + name) when the commit came from here, else just the name git has.
 function repoAuthorHTML(author) {
   if (!author) return "";
-  if (userProfiles[author]) return avatarHTML(author, "avatar-owner") + " " + displayNameFor(author);
+  if (userProfiles[author]) return avatarHTML(author, "avatar-owner") + " " + escapeAttr(displayNameFor(author));
   return escapeAttr(author);
 }
 
@@ -168,7 +168,7 @@ export async function renderSubmoduleBrowser(container, mode) {
       row.className = "notes-table-row";
       row.innerHTML =
         `<span class="notes-name-cell"><span class="material-symbols-outlined icon-inline" aria-hidden="true">${repoEntryIcon(entry.kind)}</span> ${escapeAttr(entry.name)}${buttons(entry)}</span>` +
-        `<span>${repoAuthorHTML(entry.author)}</span><span>${entry.modified || ""}</span>`;
+        `<span>${repoAuthorHTML(entry.author)}</span><span>${escapeAttr(entry.modified || "")}</span>`;
       wire(row, entry);
       wrap.appendChild(row);
     }

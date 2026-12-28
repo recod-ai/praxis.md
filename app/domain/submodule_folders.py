@@ -12,7 +12,7 @@ from fastapi import HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 from .. import config, scopes, git_store, index, submodules, vault
-from .common import _is_project_scope, _notes_root, _publish_item_changed, _sanitize_relpath
+from .common import _is_project_scope, _notes_root, _publish_item_changed, _sanitize_relpath, user_file_headers
 from .folders import _delete_folder, _folder_info, _folder_owned_entirely_by
 from ..models import SubmoduleEntryRequest, SubmoduleFileSave, SubmoduleRestoreRequest
 
@@ -259,11 +259,7 @@ def _submodule_file_response(scope_dir: Path, raw_path: str) -> FileResponse:
     if target.stat().st_size > config.MAX_UPLOAD_BYTES:
         raise HTTPException(413, "This file is too large to open here.")
     media_type = "text/markdown; charset=utf-8" if kind == "md" else (mimetypes.guess_type(target.name)[0] or "application/octet-stream")
-    headers = {"X-Content-Type-Options": "nosniff"}
-    if target.suffix.lower() == ".svg":
-        # opened on its own an SVG could run script — as an <img> it can't,
-        # and this makes the direct URL just as inert
-        headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    headers = user_file_headers(media_type)
     if kind == "md":
         headers["X-Content-Version"] = submodules.blob_version(target.read_bytes())
     return FileResponse(target, media_type=media_type, content_disposition_type="inline", headers=headers)
