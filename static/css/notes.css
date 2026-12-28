@@ -1,0 +1,147 @@
+/* css/notes.css — notes: breadcrumb, New menu, List and Grid. Linked in this order from index.html; see docs/design/restructure.md. */
+/* --- notes: path lives in #main-title itself, list (Drive-style columns),
+   grid (Drive-style tiles) --- */
+
+/* renderNotesBreadcrumb() fills #main-title with [back] scope—Notes / sub /
+   sub, replacing the plain-text title Tasks/Home/Settings still use — one
+   line, the path reads as part of the title instead of a second row. */
+#main-title { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; row-gap: 4px; }
+#notes-back-btn { width: 28px; height: 28px; margin-right: 2px; flex: none; }
+#notes-back-btn .material-symbols-outlined { font-size: 18px; }
+.breadcrumb-item {
+  border: none; background: transparent; box-shadow: none; padding: 2px 4px;
+  border-radius: var(--shape-sm);
+  font: inherit; color: var(--on-surface-variant); cursor: pointer;
+}
+.breadcrumb-item:last-child { color: var(--on-surface); }
+.breadcrumb-item:hover { background: var(--surface-alt); }
+.breadcrumb-sep { color: var(--outline-variant); font-weight: 400; }
+
+/* --- "+" menu (Notes: note/folder/upload; Tasks skips the menu and
+   creates directly, see newBtn's click handler) --- */
+.menu-wrap { position: relative; }
+.dropdown-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  border-radius: var(--shape-md);
+  box-shadow: var(--elevation-3);
+}
+.dropdown-menu[hidden] { display: none; }
+.dropdown-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  padding: 8px 10px;
+  border-radius: var(--shape-sm);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--on-surface);
+  cursor: pointer;
+  text-align: left;
+}
+.dropdown-menu-item:hover { background: var(--surface-alt); }
+.dropdown-menu-item .material-symbols-outlined { font-size: 18px; color: var(--on-surface-variant); }
+
+.notes-table { display: flex; flex-direction: column; }
+.notes-table-header, .notes-table-row {
+  display: grid;
+  grid-template-columns: 1fr 200px 140px;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 10px;
+}
+.notes-table-header { font-size: 12px; font-weight: 600; letter-spacing: 0.01em; color: var(--on-surface-variant); border-bottom: 1px solid var(--border); }
+.notes-table-row { border-bottom: 1px solid var(--border); cursor: pointer; border-radius: var(--shape-sm); }
+.notes-table-row:hover { background: var(--surface-alt); }
+.notes-name-cell { display: flex; align-items: center; gap: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notes-table-row span:nth-child(2) { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--on-surface-variant); }
+.notes-table-row span:nth-child(3) { font-size: 12px; color: var(--on-surface-variant); }
+
+.notes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; }
+
+/* Same card chrome for every tile — border/radius/shadow/hover matches
+   .item-card elsewhere in the app — so folders and notes read as one
+   consistent family of square boxes, distinguished only by icon/content,
+   not by different box styles. */
+.notes-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  aspect-ratio: 1;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  padding: 12px;
+  gap: 8px;
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: var(--shadow-1);
+}
+.notes-tile:hover { box-shadow: var(--shadow-2); border-color: color-mix(in srgb, var(--on-surface) 22%, var(--border)); }
+
+.notes-tile-titlebar { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.notes-tile-icon { font-size: 16px; line-height: 1; flex-shrink: 0; }
+.notes-tile-icon .material-symbols-outlined { font-size: inherit; }
+.notes-tile-name { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.notes-tile-preview {
+  flex: 1;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--on-surface-variant);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+}
+.notes-tile-footer { margin-top: auto; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--on-surface-variant); min-width: 0; }
+.notes-tile-owner-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Folders hold no preview, so their icon+name is centered as the sole
+   content instead of pinned to the top like a note's titlebar. */
+.notes-tile-folder {
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: var(--surface-alt);
+}
+.notes-tile-folder .notes-tile-icon { font-size: 34px; }
+.notes-tile-folder .notes-tile-name { font-size: 12.5px; }
+.notes-tile .row-delete-btn,
+.notes-tile .row-settings-btn,
+.notes-tile .row-rename-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: var(--surface-1);
+}
+
+/* Same dense-inline-control exemption as .nav-section-title's gear/+
+   buttons (see .btn-icon's own comment) — a folder/note row/tile is too
+   small for a 48dp target. margin-left: auto only does anything in the
+   (flex) list row; harmless no-op in the (absolutely-positioned) grid
+   tile. Hidden until the row/tile is hovered — a delete icon sitting
+   there permanently would compete with the item's own name for attention.
+   Shared by folders and notes alike — owner-only deletion either way, see
+   main.py's _delete_folder / _delete_item. */
+.row-delete-btn, .row-settings-btn, .row-rename-btn { width: 22px; height: 22px; margin-left: auto; flex-shrink: 0; opacity: 0; }
+.row-delete-btn .material-symbols-outlined, .row-settings-btn .material-symbols-outlined, .row-rename-btn .material-symbols-outlined { font-size: 16px; }
+.notes-table-row:hover .row-delete-btn, .notes-tile:hover .row-delete-btn,
+.notes-table-row:hover .row-settings-btn, .notes-tile:hover .row-settings-btn,
+.notes-table-row:hover .row-rename-btn, .notes-tile:hover .row-rename-btn { opacity: 1; }
+.row-rename-btn + .row-delete-btn { margin-left: 2px; }
+.notes-tile .row-rename-btn { right: 32px; background: var(--surface-1); }
+.submodule-empty { padding: 8px 4px; }
+

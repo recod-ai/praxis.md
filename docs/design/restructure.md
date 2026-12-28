@@ -1,11 +1,11 @@
 # Restructuring the code into modules
 
-Status: backend done (steps 1–6), frontend next. Updated 2026-12-27. Part of [roadmap.md](../roadmap.md) (Phase 2).
+Status: done (steps 1–6 and 8–12; step 7 deferred). Updated 2026-12-27. Part of [roadmap.md](../roadmap.md) (Phase 2).
 
 Goal: no file holds unrelated concerns, and each piece of logic exists once. Behavior and URLs do not change;
 the old client keeps working against every intermediate commit.
 
-## Where we are
+## Where we started
 
 | File | Lines | What is in it |
 |---|---|---|
@@ -75,7 +75,7 @@ app.include_router(items_router("kb"), prefix="/api/knowledge-bases/{slug}")
 Rules: `api/` holds HTTP only (parse, authorize, call, shape the answer). `domain/` never imports FastAPI
 except `HTTPException`, until a later step replaces those with domain errors. No module above ~600 lines.
 
-## Target layout: frontend
+## Frontend layout (done)
 
 ES modules loaded natively (`<script type="module" src="js/main.js">`). **No bundler, no build step**: the
 server keeps serving static files. CodeMirror, marked and KaTeX stay as CDN globals.
@@ -84,27 +84,44 @@ server keeps serving static files. CodeMirror, marked and KaTeX stay as CDN glob
 static/
   index.html
   js/
-    main.js                 boot: session, nav, first view
-    core/   api.js          fetch wrapper (unlock-and-retry, errors to toast)
-            state.js        the shared state now in ~349 top-level variables, as one exported object
-            events.js       SSE and presence
-            render.js       markdown → safe HTML; the single place S8's sanitizer lives
-            dom.js          toast, dialog helpers, escaping
-    ui/     theme.js  sidebar.js  avatars.js  person-picker.js  user-picker-dialog.js
-    views/  home.js  board.js (list and kanban)  notes.js  settings.js  now.js  requests.js
-    editor/ editor.js  autosave.js  header-panel.js  research-fields.js  history.js
-            export-pdf.js  pickers.js  templates.js  new-item.js
-    reader/ reader.js  reference-form.js  reading-notes.js  pdf-view.js  find.js
-            highlights.js  selection-popover.js  rename.js
-    folders/ settings.js  drag-drop.js  submodules.js  submodule-editor.js
-    sketch/  (Phase 5 of the roadmap: handwriting lands here, not in a big file)
-  css/
-    tokens.css  base.css  layout.css
-    components/ buttons.css dialogs.css cards.css forms.css avatars.css …
-    views/      board.css notes.css reader.css editor.css settings.css
+    main.js
+    core/    api.js  dom.js  events.js  items.js  people.js  render.js  sanitize.js  scope.js
+             session.js  state.js
+    ui/      attachment-viewer.js  avatars.js  profile.js  sidebar.js  theme.js  toast.js
+             user-pick-dialog.js  user-picker.js
+    editor/  autosave.js  editor.js  export.js  header-panel.js  history.js  markdown-editor.js
+             open-item.js  ref-picker.js  research-fields.js  split.js
+    views/   create.js  current.js  home.js  kanban.js  list.js  members.js  nav.js  notes.js
+             now.js  requests.js  scope-encryption.js  scope-settings.js  templates.js
+    reader/  find.js  highlights.js  marks-list.js  notes.js  pdf.js  popover.js  reader.js
+             reference.js  rename.js  state.js
+    folders/ dnd.js  repo-file.js  settings.js  submodule-browser.js  submodule.js
+  css/     base.css  tokens.css  controls.css  shell.css  nav.css  notes.css  board.css  dialogs.css
+           editor.css  forms.css  responsive.css  refinements.css  home.css  folders.css  reader.css  settings.css
 ```
 
-The 30 `// ---` sections of `app.js` map almost one to one onto these files.
+Conventions the split introduced:
+
+- **Every module declares; `main.js` wires.** A module's top-level code is only declarations (DOM lookups,
+  constants, functions). What used to run at load (listeners, first paint) is in its exported `init()`, and
+  `main.js` calls each `init()` once, in the order those statements had in `app.js`, then `checkSession()`.
+  New modules follow the same rule, so load order never depends on the import graph.
+- **Shared mutable state lives on two objects**, `state` (`core/state.js`) and `readerState`
+  (`reader/state.js`), read and written as `state.scope`, `readerState.readerNote`, … A module cannot assign to a
+  binding it imports, so only the 36 variables that one module writes and another reads moved there; the rest
+  stayed module-local.
+- **A DOM element is looked up in the module that uses it most** and imported by the others.
+- **CSS is split in contiguous pieces of the old `style.css`, linked in the same order.** Rules of equal
+  specificity win by order, so regrouping them by topic could change what wins; contiguous pieces make the
+  split provably neutral (their concatenation is byte-for-byte the old file, and screenshots at 1440 and 820 px,
+  light and dark, are pixel-identical). Regroup only alongside visual work (roadmap Phase 4), with screenshots.
+- Repository HTML goes through `core/sanitize.js`; S8 (roadmap Phase 1) routes the Markdown preview through
+  `core/render.js` and that sanitizer.
+
+The split was generated from `app.js` by an AST tool (acorn + eslint-scope) rather than by hand, and checked
+statically: every import is exported, no undefined names, no unused imports, and no declaration reads another
+module's binding before that module is evaluated. `folders/submodule.js` keeps `formatBytes`, unused already in
+`app.js`.
 
 ## Order of work
 
@@ -121,8 +138,9 @@ Each step is one commit, keeps the full test suite green and does not change beh
 | 5. Helpers to `domain/`, models to `models.py` | done | `87b37ae` |
 | 6. Routers in `api/` | done; 88 duplicated routes became 44 written once | `8555876`, `3a0f43e` |
 | 7. Split `config.py`, `store/`, `integrations/` | deferred, see below | — |
-| 8. `app.js` as an ES module | done; strict mode needed no change (scope analysis found no implicit globals, no top-level `this`) | this commit |
-| 9–12. Frontend modules and CSS | next | — |
+| 8. `app.js` as an ES module | done; strict mode needed no change (scope analysis found no implicit globals, no top-level `this`) | `f0853d5` |
+| 9–11. `app.js` into 57 modules under `static/js/` | done; generated and checked statically, see above | `7d65978` |
+| 12. `style.css` into 16 files under `static/css/` | done; contiguous, pixel-identical screenshots | this commit |
 
 Result on the backend: `main.py` went from 3,553 to 96 lines; the largest module is now `config.py`
 (661 lines), then `bib.py` (615). Two C6 mirror gaps closed as a side effect.

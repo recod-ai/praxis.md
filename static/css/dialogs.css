@@ -1,0 +1,125 @@
+/* css/dialogs.css — dialog frames: editor, unlock and encryption, attachment viewer. Linked in this order from index.html; see docs/design/restructure.md. */
+/* --- editor dialog --- */
+
+dialog {
+  border: none;
+  border-radius: var(--radius);
+  padding: 0;
+  background: var(--surface-3);
+  color: var(--on-surface);
+  box-shadow: var(--elevation-3);
+}
+dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+
+/* --- unlock / encryption dialogs --- */
+
+#login-google-btn {
+  display: block;
+  text-decoration: none;
+  padding: 8px 16px;
+  border-radius: var(--shape-full);
+  cursor: pointer;
+}
+#login-google-btn[hidden] { display: none; }
+#login-error { color: var(--danger); }
+
+#unlock-dialog, #vault-secret-dialog { padding: 20px; min-width: 360px; max-width: 440px; }
+#unlock-dialog[open], #vault-secret-dialog[open] { display: flex; flex-direction: column; gap: 12px; }
+#unlock-status { color: var(--danger); }
+#vault-secret-value {
+  font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Consolas, monospace;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--shape-sm);
+  padding: 10px 12px;
+  word-break: break-all;
+  user-select: all;
+}
+.spinner {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border: 2px solid color-mix(in srgb, var(--primary) 30%, transparent);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+.spinner[hidden] { display: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+#scope-encryption-fields #encryption-status-text { color: var(--on-surface-variant); }
+
+#history-dialog { padding: 20px; min-width: 420px; max-width: 520px; }
+#history-dialog[open] { display: flex; flex-direction: column; gap: 12px; max-height: 80vh; }
+
+#folder-settings-dialog { padding: 20px 22px; min-width: 420px; max-width: 520px; }
+#folder-settings-dialog[open] { display: flex; flex-direction: column; gap: 14px; }
+#folder-settings-dialog input[type="text"] { width: 100%; box-sizing: border-box; }
+.folder-settings-toggle { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 13px; color: var(--on-surface-variant); }
+
+/* Native browser viewer (img / iframe for PDF), just embedded in a bigger-
+   than-usual dialog instead of a page of its own — see openAttachmentViewer. */
+#attachment-viewer-dialog { padding: 16px; width: 80vw; max-width: 900px; }
+#attachment-viewer-dialog[open] { display: flex; flex-direction: column; gap: 10px; max-height: 88vh; }
+#attachment-viewer-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: auto; }
+#attachment-viewer-body img { max-width: 100%; max-height: 78vh; object-fit: contain; }
+#attachment-viewer-body iframe { width: 100%; height: 78vh; border: none; }
+#history-list { overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.history-entry { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: var(--shape-sm); }
+.history-entry:hover { background: var(--surface-alt); }
+.history-entry-meta { flex: 1; min-width: 0; }
+.history-entry-message { font-size: 13px; color: var(--on-surface); }
+.history-entry-sub { font-size: 11px; color: var(--on-surface-variant); }
+.history-entry button { padding: 4px 12px; font-size: 12px; flex-shrink: 0; }
+#history-status { font-size: 12px; color: var(--on-surface-variant); }
+
+#editor-dialog[open] { width: 92vw; max-width: 1200px; height: auto; max-height: 88vh; min-height: min(88vh, 460px); display: flex; flex-direction: column; }
+#editor-dialog.fullscreen[open] {
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  inset: 0;
+  margin: 0;
+  border-radius: 0;
+}
+#editor-topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+#meta-summary {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--on-surface-variant);
+}
+.meta-title { flex-basis: 100%; font-size: 14px; font-weight: 600; color: var(--on-surface); }
+.meta-id { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px; }
+#save-status { font-size: 12px; color: var(--on-surface-variant); max-width: 30%; }
+
+#presence-indicator {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--on-secondary-container);
+  background: var(--secondary-container);
+  border-radius: var(--shape-full);
+  padding: 4px 12px;
+}
+#presence-indicator[hidden] { display: none; }
+#presence-indicator::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+}
+

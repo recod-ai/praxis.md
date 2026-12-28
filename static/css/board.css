@@ -1,0 +1,207 @@
+/* css/board.css — list and kanban boards, cards, status chips. Linked in this order from index.html; see docs/design/restructure.md. */
+/* --- main / board views --- */
+
+#main { flex: 1; min-width: 0; overflow: auto; padding: 20px 24px 20px 56px; }
+
+#main-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+#main-title { font-family: "IBM Plex Serif", Georgia, serif; font-weight: 600; font-size: 20px; letter-spacing: 0.1px; margin: 0; }
+#main-topbar { display: flex; align-items: center; gap: 16px; }
+
+.board-view { display: flex; flex-direction: column; gap: 8px; }
+.board-view[hidden] { display: none; }
+
+#home-add-personal-task { margin-bottom: 20px; }
+.home-project-group { margin-bottom: 20px; }
+.home-project-group h2 { font-size: 13px; font-weight: 600; letter-spacing: 0.01em; color: var(--on-surface-variant); margin: 0 0 10px; }
+
+.status-section { margin-bottom: 18px; border-radius: var(--radius); }
+.status-section h2 { font-size: 12.5px; font-weight: 600; letter-spacing: 0.01em; color: var(--on-surface-variant); margin: 0 0 8px; }
+.status-section .item-card, .status-section .status-add-row { margin-bottom: 6px; }
+.status-section.drag-over, .notes-table-row.drag-over, .notes-tile-folder.drag-over, .breadcrumb-item.drag-over {
+  outline: 2px dashed var(--primary);
+  outline-offset: -4px;
+}
+.item-card[draggable="true"] { cursor: grab; }
+.item-card.dragging, .notes-table-row.dragging, .notes-tile.dragging { opacity: 0.5; }
+.notes-table-row[draggable="true"], .notes-tile[draggable="true"] { cursor: grab; }
+
+.status-add-row {
+  border: 1px dashed var(--border);
+  border-radius: var(--shape-sm);
+  padding: 8px 10px;
+  color: var(--on-surface-variant);
+  cursor: pointer;
+  text-align: center;
+  font-size: 13px;
+}
+.status-add-row:hover { background: var(--surface-alt); color: var(--on-surface); border-color: var(--primary); }
+
+.item-card {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  cursor: pointer;
+  box-shadow: var(--shadow-1);
+}
+.item-card:hover { box-shadow: var(--shadow-2); border-color: color-mix(in srgb, var(--on-surface) 22%, var(--border)); }
+.item-card .item-title { font-weight: 600; }
+.item-card .item-meta { display: block; font-size: 12px; color: var(--on-surface-variant); margin-top: 2px; }
+
+.badge-priority { display: inline-flex; align-items: center; gap: 2px; }
+.badge-priority .material-symbols-outlined { font-size: 14px; }
+.priority-urgent .material-symbols-outlined { color: var(--danger, #b3261e); }
+.priority-high .material-symbols-outlined { color: #e07a1f; }
+.priority-normal .material-symbols-outlined { color: var(--primary); }
+.priority-low .material-symbols-outlined { color: var(--on-surface-variant); }
+.card-meta-row { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
+/* Secondary is M3's own example role for "badges, chips" — a tonal
+   container distinct from the neutral surface tones used for backgrounds/
+   cards, so a tag reads as a small piece of colored metadata rather than
+   part of the card's own surface. */
+.badge {
+  display: inline-block;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: var(--shape-sm);
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+/* the current status gets Primary instead — a tonal highlight, not just
+   colored text, so it doesn't rely on color alone (see also: the status
+   name itself is always spelled out as text right next to/inside it,
+   satisfying M3's color-independence rule the same way) */
+.badge-status { background: var(--primary-container); color: var(--on-primary-container); font-weight: 700; }
+
+.card-people-row { margin-top: 6px; display: flex; align-items: center; }
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff;
+  flex-shrink: 0;
+}
+.avatar-owner { box-shadow: 0 0 0 2px var(--primary); }
+.avatar-stack { display: inline-flex; margin-left: 6px; }
+.avatar-photo { overflow: hidden; }
+.avatar-photo img { width: 100%; height: 100%; object-fit: cover; }
+.avatar-stack .avatar + .avatar { margin-left: -8px; box-shadow: 0 0 0 2px var(--surface); }
+
+#members-view { max-width: 480px; }
+.member-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.member-row .member-name { flex: 1; font-weight: 600; }
+.member-row button { padding: 4px 10px; font-size: 12px; }
+.member-row select { padding: 4px 22px 4px 10px; font-size: 12px; background-position: right 6px center; }
+#add-member-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+#add-member-status { flex-basis: 100%; font-size: 12px; min-height: 1em; }
+#add-member-status:empty { display: none; }
+#add-member-form input { flex: 1; }
+
+/* --- kanban --- */
+
+#kanban-view {
+  flex-direction: row;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--outline-variant) transparent;
+  /* F02: edge shadows that only appear while there are hidden columns
+     (cover gradients scroll with content and hide the shadow at rest). */
+  background:
+    linear-gradient(to right, var(--bg), transparent 28px) 0 0 / 100% 100% no-repeat local,
+    linear-gradient(to left,  var(--bg), transparent 28px) 100% 0 / 100% 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgba(0,0,0,.16), transparent) 0 0 / 16px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgba(0,0,0,.16), transparent) 100% 0 / 16px 100% no-repeat scroll;
+}
+#kanban-view::-webkit-scrollbar { height: 10px; }
+#kanban-view::-webkit-scrollbar-track { background: transparent; }
+#kanban-view::-webkit-scrollbar-thumb {
+  background: var(--outline-variant);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.kanban-column {
+  min-width: 240px;
+  max-width: 280px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px;
+}
+.kanban-column.drag-over { outline: 2px dashed var(--primary); outline-offset: -4px; }
+/* the status color isn't just a header accent: it tints the whole column
+   body (light enough that .kanban-card's own opaque surface-1 keeps card
+   text at full contrast) and marks each card with a matching left edge,
+   so "this column is Ready" reads at a glance, not just in the top 32px */
+.kanban-column.has-status-color { background: color-mix(in srgb, var(--col-color) 12%, var(--surface-alt)); }
+.kanban-column.has-status-color .kanban-card { border-left: 3px solid var(--col-color); }
+/* background/color come from the status's own color (config.status_color,
+   inline style — see renderKanban) rather than a fixed token, since each
+   project picks its own per-status palette */
+.kanban-column-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: -10px -10px 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.kanban-column-header h3 {
+  margin: 0;
+  font-size: 12.5px;
+  letter-spacing: 0.01em;
+  font-weight: 600;
+  color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* a small circular native color input doubling as the swatch itself — no
+   custom popover to build, the browser's own picker opens on click */
+.status-color-input {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  border-radius: 50%;
+  cursor: pointer;
+  background: none;
+}
+.status-color-input::-webkit-color-swatch-wrapper { padding: 0; border-radius: 50%; }
+.status-color-input::-webkit-color-swatch { border: none; border-radius: 50%; }
+.status-color-input::-moz-color-swatch { border: none; border-radius: 50%; }
+.kanban-cards { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+.kanban-cards .status-add-row { font-size: 12px; padding: 6px 8px; }
+.kanban-card {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--shape-sm);
+  padding: 8px 10px;
+  cursor: grab;
+  box-shadow: var(--shadow-1);
+  font-size: 13px;
+}
+.kanban-card:hover { box-shadow: var(--shadow-2); border-color: color-mix(in srgb, var(--on-surface) 22%, var(--border)); }
+.kanban-card.dragging { opacity: 0.5; }
+.kanban-card .card-meta { display: block; font-size: 11px; color: var(--on-surface-variant); margin-top: 3px; }
+

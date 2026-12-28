@@ -1,0 +1,24 @@
+/* css/forms.css — new-item, template and settings dialogs. Linked in this order from index.html; see docs/design/restructure.md. */
+/* --- new-item dialog --- */
+
+dialog h2, dialog > h3, dialog form > h3 { font-family: "IBM Plex Serif", Georgia, serif; font-weight: 600; letter-spacing: 0.1px; }
+dialog form { display: flex; flex-direction: column; gap: 12px; padding: 20px; min-width: 280px; }
+.dialog-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+#new-form-status { flex: 1; font-size: 12px; color: var(--danger); }
+.template-picker-row { display: flex; align-items: center; gap: 6px; }
+.template-picker-row select { flex: 1; }
+
+/* --- template editor dialog --- */
+#template-editor-dialog form { min-width: 420px; }
+.template-editor-field { display: flex; flex-direction: column; gap: 4px; }
+/* the same CodeMirror as the note editor (font, colors) — only its box differs here */
+.template-editor-field .CodeMirror { height: 50vh; min-height: 260px; border: 1px solid var(--border); border-radius: 8px; }
+#template-editor-status { flex: 1; font-size: 12px; color: var(--danger); }
+/* pushes whatever comes after it (Cancel/Save) to the right, while a
+   leading action like #logout-btn stays pinned left — so a standalone
+   action in a dialog's footer doesn't read as part of the Cancel/Save pair */
+.dialog-actions-spacer { flex: 1; }
+
+/* --- settings dialog (profile-dialog): theme, session --- */
+.settings-row { display: flex; align-items: center; justify-content: space-between; }
+

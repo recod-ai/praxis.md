@@ -1,7 +1,8 @@
 # 6. Client: navigation, URL model and browser-side behavior
 
 Scope: the single-page client (`static/index.html`, `static/app.js`) as of 2026-10-26. Paths are relative to the
-praxis.md repo. Every claim has a `file:line` reference. The browser-only business rules are listed in
+praxis.md repo. Every claim has a `file:line` reference into that file; since 2026-12-27 it is split into
+`static/js/` (see [../design/restructure.md](../design/restructure.md)) and the functions keep their names, so search by name. The browser-only business rules are listed in
 [01-business-rules.md §5](01-business-rules.md#5-rules-that-live-only-in-the-browser-rewrite-must-place-them).
 
 ## 1. Headline: the URL carries no state

@@ -1,0 +1,231 @@
+/* css/editor.css — the item editor: banner, header panel, refs, person picker, columns. Linked in this order from index.html; see docs/design/restructure.md. */
+/* One shared banner for every multi-user notice inside the editor — a
+   remote change landed while this item was open, a merge happened
+   automatically, or a real conflict needs the user's attention. Variant
+   class picks the M3 container color; everything else about it is the
+   same (message + up to a couple of actions). */
+#editor-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+#editor-banner[hidden] { display: none; }
+#editor-banner-text { flex: 1; }
+#editor-banner-actions { display: flex; gap: 8px; }
+#editor-banner-actions button { padding: 4px 12px; font-size: 12px; }
+.banner-info { background: var(--secondary-container); color: var(--on-secondary-container); }
+.banner-warn { background: var(--tertiary-container); color: var(--on-tertiary-container); }
+.banner-error { background: var(--error-container); color: var(--on-error-container); }
+.banner-info #editor-banner-actions button, .banner-warn #editor-banner-actions button, .banner-error #editor-banner-actions button {
+  color: inherit;
+  border-color: color-mix(in srgb, currentColor 35%, transparent);
+}
+
+/* A left-hand sidebar instead of a full-width strip above the content —
+   the header used to push the actual note/task down before a reader saw
+   any of it; as a narrower column beside #panes it stays visible without
+   costing vertical space. 25/75 by default, but #editor-resizer lets
+   anyone drag that split — see app.js, which also remembers whatever they
+   last set (localStorage) and re-applies it as inline `flex-basis`,
+   overriding the percentage below. */
+#editor-body { flex: 1; display: flex; min-height: 0; overflow: auto; }
+#header-panel {
+  flex: 0 0 25%;
+  min-width: 180px;
+  max-width: 60%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 16px;
+  border-right: 1px solid var(--border);
+  background: var(--surface-alt);
+  overflow-y: auto;
+}
+#header-panel[hidden] { display: none; }
+#header-panel[hidden] + #editor-resizer { display: none; }
+
+#editor-resizer {
+  flex: 0 0 6px;
+  cursor: col-resize;
+  background: transparent;
+  position: relative;
+}
+#editor-resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0 2px;
+  background: var(--border);
+}
+#editor-resizer:hover::after, #editor-resizer.dragging::after { background: var(--primary); }
+.header-field { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 6px; border-radius: var(--shape-sm); }
+.header-field[hidden] { display: none; }
+.header-field:hover { background: var(--surface); }
+.header-field > label { flex-shrink: 0; font-size: 12px; color: var(--on-surface-variant); }
+.header-field select, .header-field > input { font-size: 13px; }
+#header-status, #header-priority, #header-due-date { max-width: 100%; width: 100%; }
+#header-owner { display: flex; align-items: center; gap: 6px; }
+#header-save-status { font-size: 11px; color: var(--on-surface-variant); }
+
+.chip-field-wrap { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chip-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  border-radius: var(--shape-sm); /* Chips use M3's Small shape, not Full — unlike buttons, chips are never fully pill-shaped */
+  padding: 2px 4px 2px 10px;
+  font-size: 12px;
+}
+.tag-chip .avatar { width: 16px; height: 16px; font-size: 8px; }
+.tag-chip button {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  padding: 0 5px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--on-surface-variant);
+  cursor: pointer;
+}
+.tag-chip button:hover { color: var(--danger); }
+#header-tags-input {
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  min-width: 90px;
+  flex: 1;
+  padding: 2px 4px;
+  border-radius: var(--shape-sm);
+}
+#header-tags-input:hover { border-color: transparent; }
+#header-tags-input:focus { outline: none; box-shadow: none; background: var(--surface); }
+/* Chromium draws its own (unthemed) dropdown-suggestions indicator on any
+   input wired to a <datalist> — same pseudo-element as the date/time
+   picker icon. Hidden here only (not on real date inputs, which should
+   keep their native icon) since the chip row already implies "there's a
+   list to pick from" via placeholder + the tag chips themselves. */
+#header-tags-input::-webkit-calendar-picker-indicator { display: none; }
+/* Matches the chip row's own compact height (~20px) instead of the full
+   bordered <select> box — was visibly taller than the chips sitting right
+   next to it in the same row before this. Same "blend in at rest, show
+   its box on hover/focus" treatment #header-tags-input already used, so
+   both "add a new one" controls (tags' input, assigned-to's select) read
+   as the same size/weight as each other and as the chips beside them. */
+#header-assigned-add {
+  border: none;
+  background-color: transparent;
+  background-position: right 4px center;
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  max-width: 140px;
+  padding: 2px 20px 2px 6px;
+  border-radius: var(--shape-sm);
+}
+#header-assigned-add:hover { background-color: color-mix(in srgb, var(--on-surface) 6%, transparent); border-color: transparent; }
+#header-assigned-add:focus { background-color: var(--surface); }
+
+#header-parent-wrap { flex: 1; display: flex; align-items: center; gap: 8px; width: 100%; }
+#header-parent-select { max-width: 100%; flex: 1; min-width: 0; }
+#header-parent-open { font-size: 12px; padding: 4px 10px; }
+
+#header-children-wrap { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+#header-children-list { display: flex; flex-direction: column; gap: 3px; width: 100%; }
+#header-related-notes-list { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.child-link {
+  align-self: flex-start;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  padding: 2px 4px;
+  font-size: 12px;
+  color: var(--primary);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.header-empty-hint { font-size: 12px; color: var(--on-surface-variant); }
+#add-subtask-btn { font-size: 12px; padding: 4px 10px; }
+
+/* --- inline [[item-id]] references, rendered clickable in the preview --- */
+.ref-link {
+  color: var(--primary);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.ref-broken {
+  color: var(--danger);
+  border-bottom: 1px dashed var(--danger);
+  cursor: help;
+}
+
+#ref-picker-body { display: flex; flex-direction: column; gap: 10px; padding: 20px; width: 360px; }
+#ref-picker-list { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow: auto; }
+.ref-picker-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: var(--shape-sm);
+  cursor: pointer;
+}
+.ref-picker-row:hover { background: var(--surface-alt); }
+.ref-picker-row .ref-picker-id { color: var(--on-surface-variant); font-size: 11px; }
+
+/* --- reusable "type to find a person" combobox (app.js attachUserPicker)
+   — one artifact behind add-member, assigned-to, and transfer-ownership,
+   so all three feel and behave the same way --- */
+.user-picker-menu {
+  position: fixed;
+  z-index: 40;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--shape-sm);
+  box-shadow: var(--elevation-3);
+  max-height: 240px;
+  overflow-y: auto;
+}
+.user-picker-option { display: flex; align-items: center; gap: 8px; padding: 6px 10px; cursor: pointer; font-size: 13px; }
+.user-picker-option .avatar { width: 20px; height: 20px; font-size: 10px; flex-shrink: 0; }
+.user-picker-option:hover, .user-picker-option.active { background: var(--surface-alt); }
+.user-picker-option .muted { font-size: 11px; }
+.user-picker-empty { padding: 8px 10px; font-size: 12px; color: var(--on-surface-variant); }
+
+/* min-width: 0 — otherwise the two columns never get narrower than their widest
+   content (a long display equation) and push the preview out of the dialog */
+#panes { flex: 1; display: flex; min-height: 0; min-width: 0; }
+#editor-pane, #preview-pane { flex: 1; min-width: 0; min-height: 240px; overflow: auto; }
+#editor-pane { border-right: 1px solid var(--border); }
+#editor-pane.hidden { display: none; }
+#preview { padding: 14px 20px 28px; line-height: 1.65; overflow-wrap: anywhere; } /* fills its pane — no centred 720px column with wide margins */
+#preview h1, #preview h2, #preview h3 { font-family: "IBM Plex Serif", Georgia, serif; font-weight: 600; line-height: 1.3; }
+/* an image is never wider than the column; ![alt|400](…) / ![alt|50%](…) set a width (see renderMarkdownWithMath) */
+#preview img { max-width: 100%; height: auto; }
+/* a display equation wider than the column scrolls on its own instead of widening the page */
+#preview .katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+#preview pre { overflow-x: auto; }
+#preview code, #preview pre { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+
+.CodeMirror { height: auto; min-height: 240px; font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Consolas, monospace; font-size: 13px; background: var(--surface); color: var(--on-surface); }
+.CodeMirror-gutters { background: var(--surface-alt); border-color: var(--border); }
+
+/* The writing area: the whole left pane is the editor (it stretches to the bottom, a click anywhere in it puts the cursor
+   at the end), it has its own label and a visible focus ring, and an empty note says so instead of looking like blank space. */
+#editor-pane { display: flex; flex-direction: column; background: var(--surface); }
+#editor-pane .CodeMirror { flex: 1 0 auto; }
+#editor-pane .CodeMirror-lines { padding: 10px 0 24px; }
+#editor-pane .CodeMirror pre.CodeMirror-line, #editor-pane .CodeMirror pre.CodeMirror-line-like { padding: 0 18px; }
+#editor-pane:focus-within { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--primary) 45%, transparent); }
+#preview-pane { background: var(--surface-alt); }
+#editor-pane::before, #preview-pane::before {
+  display: block; position: sticky; top: 0; z-index: 3; padding: 6px 18px; font-size: 10.5px; font-weight: 600;
+  letter-spacing: .07em; text-transform: uppercase; color: var(--on-surface-variant); background: inherit;
+  border-bottom: 1px solid var(--border);
+}
+#editor-pane::before { content: "Markdown — editing"; }
+#preview-pane::before { content: "Preview"; }
+.CodeMirror-placeholder { color: var(--on-surface-variant) !important; font-style: italic; }
+

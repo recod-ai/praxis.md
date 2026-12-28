@@ -1,0 +1,162 @@
+/* css/tokens.css — design tokens: colours, type, shape, light and dark. Linked in this order from index.html; see docs/design/restructure.md. */
+:root {
+  color-scheme: light;
+
+  /* --- color roles (Material 3 §1) — a hand-picked palette assigned by
+     role, not a runtime-computed tonal-ramp/dynamic-color system (that
+     needs an HCT color-space algorithm from a single key color; out of
+     scope for a hand-authored stylesheet — see docs/design/m3-compliance.md
+     for why that's a disclosed, deliberate gap rather than an oversight).
+     Every role M3 names for a *static* palette is still here, including
+     the two this app didn't have until this pass: Secondary (chips/
+     badges/tonal surfaces) and Tertiary (a second accent, used sparingly
+     to avoid competing with Primary). */
+  --primary: #0079b8;            /* azure link/brand — from rgb(0,133,202), nudged to pass AA 4.5:1 as text & fills */
+  --on-primary: #ffffff;
+  --primary-contrast: #ffffff;   /* kept as an alias — see components still referencing it */
+  --primary-container: #cbe7f8;
+  --on-primary-container: #002f49;
+
+  --secondary: #4d5b66;          /* calm slate-blue — supporting, for tags/badges */
+  --on-secondary: #ffffff;
+  --secondary-container: #e7e7e9; /* neutral grey: tags/tonal buttons read as quiet metadata, not an accent */
+  --on-secondary-container: #333336;
+
+  --tertiary: #d94f00;           /* orange accent (from rgb(255,94,0)) — sparing: warn banners, highlights */
+  --on-tertiary: #ffffff;
+  --tertiary-container: #ffe0cc;
+  --on-tertiary-container: #4a1c00;
+
+  --error: #d32f2f;              /* lesson accent red — rgb(211,47,47) */
+  --on-error: #ffffff;
+  --error-container: #fbdad8;
+  --on-error-container: #410909;
+  --danger: var(--error); /* pre-existing name, kept as an alias throughout */
+  --edit-bg: #fff8e6; /* what's being edited in place (the PDF reader's live blocks) */
+  --edit-line: #e3b341;
+
+  --success: #15803d; /* M3 has no "success" role either — apps add their own, same as here */
+  --on-success: #ffffff;
+
+  --selection: #ff5e00;          /* text-selection background — exact rgb(255,94,0) */
+  --on-selection: #ffffff;
+
+  --bg: #ececed;                 /* neutral grey canvas — surfaces are grey, colour is reserved for elements */
+  --on-bg: #1b1b1d;
+  --surface: #ffffff;
+  --on-surface: #1b1b1d;         /* neutral ink */
+  --on-surface-variant: #5b5b60;
+  --border: #dcdcde;             /* neutral grey hairline */
+  --outline-variant: #cbcbce;
+
+  /* surface + elevation tint (M3 §4): each level mixes a little more
+     Primary into Surface rather than just piling on shadow — see the
+     --elevation-* shadows below, used together with these */
+  --surface-1: #ffffff;          /* cards stay crisp white on the grey canvas */
+  --surface-2: #f4f4f5;          /* sidebar / header rail — neutral grey, no colour tint */
+  --surface-3: #fbfbfc;          /* dialogs / menus — near-white neutral */
+  --surface-alt: var(--surface-2);
+
+  /* --- elevation (M3 §4): shadow half of the pair above --- */
+  --elevation-0: none;
+  --elevation-1: 0 1px 2px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.10);
+  --elevation-2: 0 2px 4px rgba(0, 0, 0, 0.08), 0 4px 10px rgba(0, 0, 0, 0.12);
+  --elevation-3: 0 6px 22px rgba(0, 0, 0, 0.16);
+  --elevation-4: 0 10px 28px rgba(0, 0, 0, 0.20);
+  --elevation-5: 0 16px 40px rgba(0, 0, 0, 0.24);
+  --shadow-1: var(--elevation-1); /* pre-existing names, kept as aliases */
+  --shadow-2: var(--elevation-3);
+
+  /* --- shape (M3 §5): a named scale instead of scattered magic numbers —
+     applied where a component's radius already matched one of these
+     values (a pure rename, not a visual change), see components below */
+  --shape-none: 0px;
+  --shape-xs: 4px;
+  --shape-sm: 8px;
+  --shape-md: 12px;
+  --shape-lg: 16px;
+  --shape-xl: 28px;
+  --shape-full: 9999px;
+  --radius: var(--shape-md); /* cards/dialogs — 12px */
+  --shape-button: var(--shape-sm); /* controlled 8px corners instead of a consumer-app pill */
+
+  /* --- spacing (M3 §3): the 8dp/4dp grid. Most of the app already landed
+     on one of these by hand; a few genuinely-decorative micro-paddings
+     inside already-tuned dense components (chip padding, avatar sizes)
+     intentionally stay off-grid rather than being force-fit and risking
+     a visual regression — see docs/design/m3-compliance.md for exactly
+     which ones and why. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* --- motion (M3 §6) --- */
+  --motion-fast: 150ms;
+  --motion-standard: 300ms;
+  --motion-emphasized: 400ms;
+  --easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --easing-emphasized: cubic-bezier(0.3, 0, 0.1, 1);
+
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2349454f' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --primary: #55b6ea;            /* azure lifted for dark (from rgb(0,133,202)) */
+  --on-primary: #00344f;
+  --primary-contrast: #00344f;
+  --primary-container: #004b70;
+  --on-primary-container: #cbe7f8;
+
+  --secondary: #b6c4cf;          /* slate-blue, lifted */
+  --on-secondary: #26333d;
+  --secondary-container: #313135;
+  --on-secondary-container: #d9d9dd;
+
+  --tertiary: #ff8a4d;           /* orange, lifted for dark */
+  --on-tertiary: #4a1c00;
+  --tertiary-container: #7a3200;
+  --on-tertiary-container: #ffdcc7;
+
+  --error: #ffb4ab;              /* red-700's dark-theme counterpart (lighter for contrast on ink) */
+  --on-error: #690005;
+  --error-container: #931010;
+  --on-error-container: #ffdad6;
+  --danger: var(--error);
+  --edit-bg: #2b2618;
+  --edit-line: #c9952c;
+
+  --success: #6edf8f;
+  --on-success: #06351a;
+
+  --selection: #ff5e00;
+  --on-selection: #ffffff;
+
+  --bg: #161618;                 /* neutral dark grey (not blue) */
+  --on-bg: #e6e6e8;
+  --surface: #1e1e21;
+  --on-surface: #e6e6e8;
+  --on-surface-variant: #a9a9b0;
+  --border: #313135;
+  --outline-variant: #3c3c41;
+
+  --surface-1: #26262a;          /* cards lift above the grey canvas — neutral, no colour tint */
+  --surface-2: #2b2b2f;          /* sidebar / header rail */
+  --surface-3: #313136;          /* dialogs / menus */
+  --surface-alt: var(--surface-2);
+
+  --elevation-1: 0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --elevation-2: 0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 6px rgba(0, 0, 0, 0.45);
+  --elevation-3: 0 6px 22px rgba(0, 0, 0, 0.55);
+  --elevation-4: 0 10px 28px rgba(0, 0, 0, 0.6);
+  --elevation-5: 0 16px 40px rgba(0, 0, 0, 0.66);
+  --shadow-1: var(--elevation-1);
+  --shadow-2: var(--elevation-3);
+
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23cac4d0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+

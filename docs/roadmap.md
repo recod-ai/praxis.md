@@ -39,7 +39,7 @@ First the ones that allow file access, takeover or script injection, then the re
 
 **Done when:** every S item is fixed or has a written decision; spec/07 marks each one.
 
-## Phase 2: restructure into modules (7–9 sessions)
+## Phase 2: restructure into modules — done 2026-12-27
 
 Split `app/main.py`, `app/config.py`, `static/app.js` and `static/style.css` into modules, with no change in
 behavior or URLs. Removes the ~70 routes duplicated between projects and note bases. Detailed plan, target
@@ -47,12 +47,16 @@ layout and order of work: [design/restructure.md](design/restructure.md).
 
 **Done when:** no module above ~600 lines; route snapshot unchanged; browser smoke test green.
 
+Result: `main.py` 3,553 → 96 lines, with 44 scope routes written once instead of 88; `app.js` (6,294 lines) →
+57 modules under `static/js/` (largest 404); `style.css` → 16 files under `static/css/`. Splitting `config.py`
+and moving the storage modules into packages is deferred to Phase 6.
+
 ## Phase 3: organizing projects (1–2 sessions)
 
 Problem: with one project per student, the sidebar and Home are one flat alphabetical list.
 
 - **Groups.** Optional `group:` in `project.yml` and `kb.yml` (free text, e.g. "PhD", "MSc", "Courses",
-  "Collaborations"). The sidebar (`renderProjectsNav`, `static/app.js:1821`) and Home (`renderHome`, `:2934`)
+  "Collaborations"). The sidebar (`renderProjectsNav` in `static/js/views/nav.js`) and Home (`renderHome` in `static/js/views/home.js`)
   show one collapsible section per group, ungrouped last. Set in Settings by a scope admin. The group is
   shared by everyone in the scope.
 - **Pin and hide, per person.** Pinned scopes go to a "Pinned" section at the top; hidden ones leave the
@@ -73,7 +77,8 @@ view.
 - **Empty states.** An empty board shows one line and one button, not three tall colored bands with "(0)".
 - **Tablet layout.** Below ~1024 px the sidebar becomes an overlay opened by the menu button; the board and
   editor use the full width. Touch targets ≥ 44 px. Prerequisite for Phase 5.
-- **Dark mode** via `prefers-color-scheme`, reusing the existing color roles in `style.css`.
+- **Dark mode** already exists (the switch in Settings; the system preference on first visit). Check every
+  element this phase adds in both themes.
 
 **Done when:** screenshots at 1440 px and 820 px reviewed; no raw status names visible anywhere.
 

@@ -1,0 +1,32 @@
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Serif:wght@500;600&display=swap');
+/* css/base.css — web fonts, box-sizing and the icon font. Linked in this order from index.html; see docs/design/restructure.md. */
+
+/* praxis.md — visual identity: a precise, scholarly instrument.
+   Palette: cool "paper" canvas, crisp white cards, one confident
+   petrol-teal ink accent, warm-sand tags. Type: IBM Plex (Sans for UI,
+   Mono for ids/values, Serif reserved for titles — the one journal-like
+   flourish). Shape: architectural, not pill-shaped. */
+* { box-sizing: border-box; }
+
+/* Material Symbols — one icon family/weight/optical size everywhere,
+   instead of platform emoji (which render as a different picture per OS
+   and can't take the theme's text color). Glyphs are selected by their
+   ligature name in markup, e.g. <span class="material-symbols-outlined">
+   folder</span>; color always follows currentColor, so an icon inside a
+   themed button/link already matches it with no extra rule needed. */
+.material-symbols-outlined {
+  font-family: "Material Symbols Outlined";
+  font-weight: normal;
+  font-style: normal;
+  font-size: 20px;
+  line-height: 1;
+  display: inline-flex;
+  vertical-align: middle;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+.icon-inline { font-size: 16px; position: relative; top: -1px; }
+

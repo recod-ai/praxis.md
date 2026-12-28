@@ -1,0 +1,73 @@
+/* css/responsive.css — adaptive layout: compact, medium, expanded. Linked in this order from index.html; see docs/design/restructure.md. */
+/* --- adaptive layout (M3 §3): Compact / Medium / Expanded — the
+   sidebar-as-fixed-280px-column layout this app has used all along *is*
+   already the Medium/Expanded pattern (a persistent nav rail/drawer next
+   to the content); Compact is the one window-size class it didn't handle
+   at all before this pass, where a permanent 280px column would eat most
+   of a phone-width viewport. Below that breakpoint the sidebar becomes an
+   overlay instead of a permanent column (starts collapsed — see app.js —
+   and slides on top of the content instead of pushing it over), and the
+   content margin drops from 24dp to the Compact spec's 16dp. This is a
+   width-based breakpoint (not a device check), so a narrow desktop window
+   gets the same treatment as a phone, which is the correct M3 behavior. */
+@media (max-width: 599px) {
+  #main { padding: var(--space-4) var(--space-4) var(--space-4) 56px; }
+  #sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 15;
+    box-shadow: var(--elevation-3);
+  }
+
+  /* Header: let the toolbar wrap under the title instead of overflowing
+     off the right edge. */
+  #main-header { flex-direction: column; align-items: stretch; gap: var(--space-3); }
+  #main-topbar { flex-wrap: wrap; gap: var(--space-3); }
+
+  /* Dialogs: never wider than the screen. The desktop min-widths
+     (360–420px) overflow a phone viewport and force horizontal scroll —
+     drop them here and cap to the viewport. */
+  dialog { max-width: 96vw; }
+  dialog form { min-width: 0; }
+  #unlock-dialog, #vault-secret-dialog, #history-dialog,
+  #folder-settings-dialog { min-width: 0; width: 96vw; max-width: 96vw; }
+  #template-editor-dialog form { min-width: 0; }
+  #ref-picker-body { width: auto; min-width: 0; }
+  #attachment-viewer-dialog { width: 96vw; }
+
+  /* Member form stacks instead of cramming four controls onto one row. */
+  #add-member-form { flex-wrap: wrap; }
+  #add-member-form input { flex: 1 1 100%; }
+}
+
+/* Editor: the side-by-side metadata + source + preview layout is unusable
+   on a narrow screen. Below tablet width it becomes one full-width column
+   that stacks metadata → source → preview, each independently scrollable,
+   and the dialog goes full-bleed. Applies a little above the phone
+   breakpoint too, since the three-pane split is already too tight at ~700px. */
+@media (max-width: 767px) {
+  #editor-dialog[open] {
+    width: 100vw; height: 100vh; max-width: none; max-height: none;
+    inset: 0; margin: 0; border-radius: 0;
+  }
+  #editor-topbar { flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-3); }
+  #meta-summary { order: -1; flex-basis: 100%; }
+  #save-status { max-width: none; }
+
+  #editor-body { flex-direction: column; }
+  #header-panel {
+    flex: 0 0 auto; width: 100%; max-width: none; max-height: 40vh;
+    border-right: none; border-bottom: 1px solid var(--border);
+  }
+  /* the drag-to-resize handle only makes sense between side-by-side panes */
+  #editor-resizer { display: none; }
+  #panes { flex-direction: column; }
+  #editor-pane { border-right: none; border-bottom: 1px solid var(--border); min-height: 44vh; }
+  #preview-pane { min-height: 44vh; }
+  #preview { padding: var(--space-4); }
+}
+
+@media (min-width: 600px) and (max-width: 839px) {
+  #main { padding: var(--space-5) var(--space-6) var(--space-5) 56px; }
+}
+

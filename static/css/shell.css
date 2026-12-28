@@ -1,0 +1,69 @@
+/* css/shell.css — hamburger, sidebar, toast. Linked in this order from index.html; see docs/design/restructure.md. */
+/* --- hamburger --- */
+
+/* Floats directly over page content rather than sitting in a toolbar, so
+   — unlike other icon buttons — it keeps a surface background and resting
+   shadow for contrast against whatever's underneath (the one deliberate
+   exception to .btn-icon's otherwise-transparent resting state). */
+#hamburger {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  z-index: 20;
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+#hamburger:hover { box-shadow: var(--shadow-2); }
+
+/* --- sidebar --- */
+
+#sidebar {
+  width: 280px;
+  min-width: 280px;
+  background: var(--surface-alt);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 12px;
+  transition: margin-left var(--motion-standard) var(--easing-emphasized);
+}
+#sidebar.collapsed { margin-left: -280px; }
+
+/* The hamburger sits fixed at (10,10)-(58,58) in page coordinates, floating
+   over whatever's underneath (see its own comment above) — when the
+   sidebar is expanded, that's this header, so it needs enough left inset
+   to clear the button instead of the brand name rendering half-hidden
+   behind it. 54px = the hamburger's right edge (58) minus this sidebar's
+   own 12px padding, plus an 8px gap. */
+#sidebar-header { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding-left: 54px; }
+.brand { font-family: "IBM Plex Serif", Georgia, serif; font-weight: 600; font-size: 17px; letter-spacing: 0.1px; }
+
+#user-box { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--on-surface-variant); }
+#current-user-label { flex: 1; font-weight: 700; color: var(--on-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#logout-btn { padding: 4px 10px; font-size: 11px; }
+
+#profile-photo-preview { display: flex; }
+#profile-photo-preview img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; }
+
+/* --- toast (replaces alert() for errors that happen outside a modal, e.g.
+   drag-and-drop) --- */
+#toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--surface-3);
+  color: var(--on-surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--elevation-3);
+  border-radius: var(--shape-sm);
+  padding: 10px 18px;
+  font-size: 13px;
+  max-width: 380px;
+  text-align: center;
+  z-index: 50;
+}
+#toast[hidden] { display: none; }
+#toast.toast-error { border-color: var(--danger); color: var(--danger); }
+

@@ -1,0 +1,37 @@
+/* css/folders.css — submodule folders, folder settings, research workflow. Linked in this order from index.html; see docs/design/restructure.md. */
+/* submodule folders: clone URLs + the repo's file listing */
+.copy-field { display: flex; gap: 6px; align-items: center; }
+.copy-field input { flex: 1; min-width: 0; }
+.submodule-bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.submodule-bar-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.submodule-warning { margin: 0 0 12px; }
+
+/* folder settings: who owns it, who can write, who can only read */
+.fs-head { display: flex; align-items: center; gap: 12px; }
+.fs-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--surface-alt); color: var(--on-surface-variant); flex-shrink: 0; }
+.fs-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fs-title h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.fs-name-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.fs-title .muted { font-size: 12px; overflow-wrap: anywhere; }
+.fs-section { display: flex; flex-direction: column; gap: 8px; }
+.fs-section h4 { margin: 0; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--on-surface-variant); font-weight: 600; }
+.fs-hint { margin: 0; font-size: 12px; }
+.person-chip { padding-right: 8px; }
+.role-badge { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600; letter-spacing: .02em; background: var(--surface-alt); color: var(--on-surface-variant); }
+.role-badge.role-owner { background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--primary); }
+.role-badge.role-admin { background: color-mix(in srgb, var(--warning, #b26a00) 16%, transparent); color: var(--warning, #b26a00); }
+.fs-head .role-badge { margin-left: 0; }
+.person-chip .role-badge { margin-left: 6px; }
+.fs-section[hidden] { display: none; }
+.role-badge[hidden] { display: none; }
+
+/* Research workflow (docs/design/schema.md#research-workflow) */
+.header-field-text textarea, #header-artifact-type, #header-kind, #header-evidence-add { width: 100%; box-sizing: border-box; font-size: 13px; }
+.header-field-text textarea { resize: vertical; font-family: inherit; }
+#new-form textarea { width: 100%; box-sizing: border-box; resize: vertical; font-family: inherit; }
+.research-line { display: block; font-size: 12px; color: var(--on-surface-variant); margin-top: 3px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.research-line .material-symbols-outlined { font-size: 14px; vertical-align: -2px; }
+.badge-orphan { background: var(--error-container, #ffdad6); color: var(--on-error-container, #410002); font-weight: 700; }
+.badge-kind { background: var(--tertiary-container, #ffd9e8); color: var(--on-tertiary-container, #31111d); }
+#status-kind-label { flex-direction: row; align-items: center; gap: 8px; }
+

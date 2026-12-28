@@ -1,0 +1,12 @@
+/* css/settings.css — scope deletion and person-picker rows. Linked in this order from index.html; see docs/design/restructure.md. */
+/* deleting a project/note base from its Settings */
+#scope-delete-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#scope-delete-confirm { flex: 1; min-width: 180px; }
+.btn-danger { display: inline-flex; align-items: center; gap: 6px; background: transparent; color: var(--danger); border: 1px solid var(--danger); }
+.btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.btn-danger:disabled { opacity: .45; cursor: default; }
+
+/* two-line person picker rows: name, then username · email */
+.user-picker-text { display: flex; flex-direction: column; min-width: 0; }
+.user-picker-text .muted { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.member-name .muted { font-size: 12px; font-weight: 400; }

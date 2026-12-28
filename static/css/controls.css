@@ -1,0 +1,171 @@
+/* css/controls.css — page frame, type scale, buttons, form controls. Linked in this order from index.html; see docs/design/restructure.md. */
+html, body {
+  height: 100%;
+  margin: 0;
+  font-family: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+  background: var(--bg);
+  color: var(--on-surface);
+}
+body { display: flex; }
+::selection { background: var(--selection); color: var(--on-selection); }
+.CodeMirror-selected, .CodeMirror-focused .CodeMirror-selected { background: color-mix(in srgb, var(--selection) 28%, transparent) !important; }
+
+/* --- type scale (M3 §2): the same five role families (Display/Headline/
+   Title/Body/Label) and their internal weight/line-height relationships,
+   at sizes compressed for a dense, information-heavy desktop tool instead
+   of M3's literal mobile-first numbers (a literal 57px Display Large would
+   dominate a board full of 14px task cards) — see docs/design/
+   m3-compliance.md. Applied to this app's actual headings/titles/labels
+   below; Display isn't used anywhere yet (nothing in this app is a
+   hero-scale number), but the classes exist for whatever needs it next. */
+.type-display-l { font-size: 34px; line-height: 40px; font-weight: 700; }
+.type-display-m { font-size: 28px; line-height: 34px; font-weight: 700; }
+.type-display-s { font-size: 24px; line-height: 30px; font-weight: 700; }
+.type-headline-l { font-size: 22px; line-height: 28px; font-weight: 700; }
+.type-headline-m { font-size: 20px; line-height: 26px; font-weight: 700; }
+.type-headline-s { font-size: 18px; line-height: 24px; font-weight: 700; }
+.type-title-l { font-size: 16px; line-height: 22px; font-weight: 600; }
+.type-title-m { font-size: 14px; line-height: 20px; font-weight: 600; }
+.type-title-s { font-size: 13px; line-height: 18px; font-weight: 600; }
+.type-body-l { font-size: 14px; line-height: 20px; font-weight: 400; }
+.type-body-m { font-size: 13px; line-height: 18px; font-weight: 400; }
+.type-body-s { font-size: 12px; line-height: 16px; font-weight: 400; }
+.type-label-l { font-size: 13px; line-height: 18px; font-weight: 500; }
+.type-label-m { font-size: 12px; line-height: 16px; font-weight: 500; }
+.type-label-s { font-size: 11px; line-height: 14px; font-weight: 500; }
+
+/* Material's own button hierarchy, reduced to the three variants this app
+   actually needs: Filled (.btn-primary — the one confirming/primary action
+   per screen or dialog), Outlined (the bare <button> default — every
+   secondary action sits at this one emphasis level, not a one-off mix of
+   ad hoc resets), and Icon button (.btn-icon — a circular, label-less
+   touch target for a handful of persistent utility actions). Structural,
+   non-"button" components that happen to be <button> elements for
+   semantics/keyboard access — nav items, tabs, breadcrumbs, tag-remove ×,
+   subtask links — opt out of all three by setting their own color/border/
+   background, same as before; they follow Material's Navigation/Tabs
+   specs, not its Button spec. */
+button {
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--primary);
+  border-radius: var(--shape-button);
+  padding: 8px 16px;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--easing-standard), border-color var(--motion-fast) var(--easing-standard), box-shadow var(--motion-fast) var(--easing-standard);
+}
+button:hover { background: color-mix(in srgb, var(--primary) 10%, transparent); border-color: var(--primary); }
+button:focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent); }
+button:disabled { opacity: 0.5; cursor: not-allowed; background: transparent; box-shadow: none; }
+button:not(.nav-item):has(.material-symbols-outlined) { display: inline-flex; align-items: center; gap: 6px; }
+button:not(.nav-item):has(.material-symbols-outlined)[hidden] { display: none; }
+
+.btn-primary {
+  background: var(--primary);
+  color: var(--primary-contrast);
+  border-color: transparent;
+  font-weight: 600;
+}
+.btn-primary:hover { background: var(--primary); border-color: transparent; box-shadow: var(--shadow-2); filter: brightness(1.05); }
+.btn-primary:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 35%, transparent); }
+.btn-primary:disabled { opacity: 0.5; filter: none; box-shadow: none; }
+
+/* Tonal — the fourth M3 button tier this app was missing: filled with a
+   container color rather than Primary itself, for an action that's more
+   than a neutral Outlined action but doesn't deserve the visual weight of
+   the one Filled/primary action on the screen. */
+.btn-tonal {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  border-color: transparent;
+  font-weight: 600;
+}
+.btn-tonal:hover { background: var(--secondary-container); border-color: transparent; box-shadow: var(--elevation-1); filter: brightness(1.05); }
+.btn-tonal:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--secondary) 30%, transparent); }
+.btn-tonal:disabled { opacity: 0.5; filter: none; box-shadow: none; }
+
+/* Icon button — a 48x48dp touch target (M3 §7's accessibility minimum)
+   even though the glyph inside stays a visually-compact 18-20px; the two
+   places this app deliberately keeps a smaller target instead (the tag
+   chip's ×, the notes breadcrumb's back arrow) are dense inline controls
+   inside an already-small component, the same kind of exemption M3's own
+   chip component gets — see docs/design/m3-compliance.md. */
+.btn-icon {
+  border: none;
+  background: transparent;
+  color: var(--on-surface-variant);
+  border-radius: 50%;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.btn-icon:hover { background: color-mix(in srgb, var(--on-surface) 8%, transparent); border-color: transparent; box-shadow: none; }
+.btn-icon:focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--on-surface-variant) 25%, transparent); }
+.btn-icon .material-symbols-outlined { font-size: 22px; }
+.btn-icon[hidden] { display: none; }
+
+/* Toolbar icon-only actions (Notes: new folder / upload / new) — smaller
+   than the 48dp standalone .btn-icon since these sit packed in a row next
+   to the List/Grid tabs. Two visual weights (outline vs. filled primary)
+   carry the "occasional action" vs. "the one primary action" distinction
+   alone, same as the labeled buttons they replace — no text needed once
+   the icon (folder/upload/plus) is unambiguous on its own. */
+.btn-icon-outline, .btn-icon-primary {
+  width: 34px;
+  height: 34px;
+}
+.btn-icon-outline .material-symbols-outlined, .btn-icon-primary .material-symbols-outlined { font-size: 18px; }
+.btn-icon-outline {
+  border: 1px solid var(--outline-variant);
+  color: var(--on-surface-variant);
+}
+.btn-icon-outline:hover { background: var(--surface-alt); border-color: var(--on-surface-variant); }
+.btn-icon-primary {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.btn-icon-primary:hover { filter: brightness(1.05); box-shadow: var(--shadow-2); }
+.btn-icon-primary:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 35%, transparent); }
+.btn-icon-primary:disabled { opacity: 0.5; filter: none; box-shadow: none; }
+
+.theme-toggle { padding: 6px 14px; font-size: 12px; }
+
+input, select, textarea {
+  font-family: inherit;
+  font-size: 13px;
+  padding: 6px 8px;
+  border-radius: var(--shape-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--on-surface);
+  transition: border-color var(--motion-fast) var(--easing-standard), box-shadow var(--motion-fast) var(--easing-standard);
+}
+input:hover, select:hover, textarea:hover { border-color: var(--on-surface-variant); }
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent);
+}
+input:disabled, select:disabled { opacity: 0.6; cursor: not-allowed; }
+
+/* Native <select> chrome (the dropdown arrow) is the one form control the
+   rest of the UI can't restyle away — themed via --select-chevron instead
+   of leaving the browser's own (unthemed, OS-dependent) arrow glyph, so it
+   reads as part of the same flat visual language as everything else. */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 10px 6px;
+  padding-right: 26px;
+}
+

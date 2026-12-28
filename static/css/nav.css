@@ -1,0 +1,87 @@
+/* css/nav.css — the navigation tree and view tabs. Linked in this order from index.html; see docs/design/restructure.md. */
+/* --- ClickUp-style nav tree --- */
+
+#nav-tree { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; flex: 1; margin-top: 4px; }
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  border-radius: var(--shape-sm);
+  padding: 8px 10px;
+  font-weight: 500;
+  color: var(--on-surface);
+}
+.nav-item:hover { background: var(--surface); border-color: transparent; }
+.nav-item:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent); }
+.nav-item.active { background: var(--primary-container); color: var(--on-primary-container); font-weight: 600; box-shadow: inset 3px 0 0 var(--primary); }
+
+.nav-section { margin-top: 6px; }
+.nav-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--on-surface-variant);
+  padding: 8px 6px 4px 10px;
+}
+.nav-section-title button.btn-icon { width: 22px; height: 22px; }
+.nav-section-title button.btn-icon .material-symbols-outlined { font-size: 16px; }
+.nav-subitem { padding-left: 22px; font-weight: 400; font-size: 13px; }
+.nav-empty { padding: 4px 10px; font-size: 12px; color: var(--on-surface-variant); font-style: italic; }
+
+.nav-archived-item { opacity: 0.65; }
+.nav-archived-item:hover, .nav-archived-item.active { opacity: 1; }
+
+.nav-group { display: flex; flex-direction: column; }
+.nav-group-header { display: flex; align-items: center; gap: 2px; }
+.nav-project-toggle { font-size: 13px; }
+.nav-group-header .nav-project-toggle { flex: 1; min-width: 0; }
+.nav-children { display: flex; flex-direction: column; }
+.nav-children[hidden] { display: none; }
+
+/* Per-project gear, opening straight into that project's Settings instead
+   of it being one more item in the expandable Tasks/Notes list below. Sized
+   like the breadcrumb back-arrow and tag-chip × — a dense inline control
+   inside an already-compact nav row, not a standalone .btn-icon target. */
+.nav-gear-btn {
+  flex: none;
+  opacity: 0;                    /* F08: stays out of the way until the row is hovered/focused */
+  transition: opacity var(--motion-fast, 120ms) ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--on-surface-variant);
+  border-radius: var(--shape-sm);
+}
+.nav-gear-btn .material-symbols-outlined { font-size: 18px; }
+.nav-gear-btn:hover { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
+.nav-gear-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--on-surface-variant) 25%, transparent); }
+.nav-gear-btn.active,
+.nav-group-header:hover .nav-gear-btn,
+.nav-gear-btn:focus-visible { opacity: 1; }
+.nav-gear-btn.active { background: var(--primary-container); color: var(--on-primary-container); }
+
+/* elegant underline tabs, sit at the top of the main content, not a segmented control */
+#view-toggle, #home-filter, #notes-view-toggle { display: flex; gap: 20px; border-bottom: 2px solid var(--border); }
+#view-toggle[hidden], #home-filter[hidden], #notes-view-toggle[hidden] { display: none; }
+#view-toggle button, #home-filter button, #notes-view-toggle button {
+  border: none; background: transparent; box-shadow: none; border-radius: 0;
+  padding: 8px 2px; margin-bottom: -2px;
+  border-bottom: 2px solid transparent;
+  color: var(--on-surface-variant); font-weight: 500;
+}
+#view-toggle button:hover, #home-filter button:hover, #notes-view-toggle button:hover { background: transparent; color: var(--on-surface); }
+#view-toggle button.active, #home-filter button.active, #notes-view-toggle button.active { color: var(--primary); border-bottom-color: var(--primary); font-weight: 700; }
