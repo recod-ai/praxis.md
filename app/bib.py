@@ -515,8 +515,14 @@ def format_bibtex(record: dict, exact: bool = False) -> str:
         fields.append(("publisher", record.get("publisher")))
     if exact:
         fields.append(("doi", record.get("doi")))
-    body = ",\n".join(f"  {name}={{{re.sub(r'\s+', ' ', str(value)).strip()}}}" for name, value in fields if value)
+    body = ",\n".join(f"  {name}={{{_squash(value)}}}" for name, value in fields if value)
     return f"@{entry}{{{scholar_key(record)},\n{body}\n}}"
+
+
+def _squash(value) -> str:
+    """Collapse runs of whitespace to one space (kept out of the f-string above:
+    a backslash inside an f-string expression is a SyntaxError before 3.12)."""
+    return re.sub(r"\s+", " ", str(value)).strip()
 
 
 def _initials(given: str) -> str:
