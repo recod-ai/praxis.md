@@ -10,6 +10,7 @@ import subprocess
 from fastapi.testclient import TestClient
 
 from app import config, forgejo, git_store, main, submodules
+from app.domain import common
 
 
 def _git(cwd, *args):
@@ -38,7 +39,7 @@ def _setup(tmp_path, monkeypatch):
         slug = client.post("/api/projects", json={"name": "Sub lab"}).json()["slug"]
     scope_dir = config.project_dir(slug)
     content_dir, git_root = config.resolve_scope(scope_dir)
-    root = main._notes_root(content_dir)
+    root = common._notes_root(content_dir)
     root.mkdir(parents=True, exist_ok=True)
     relpath = str((root / "repo").relative_to(git_root))
     _git(git_root, "submodule", "add", str(bare), relpath)

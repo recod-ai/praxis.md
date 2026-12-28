@@ -8,6 +8,7 @@ Run with:
 from fastapi.testclient import TestClient
 
 from app import config, main
+from app.api import people as people_api
 
 DIRECTORY = [
     {"email": "rita@lab.org", "name": "Rita Lobo", "picture": "https://metroon/avatar/rita%40lab.org"},
@@ -16,7 +17,7 @@ DIRECTORY = [
 
 
 def _client(monkeypatch, user="owen"):
-    monkeypatch.setattr(main, "_metroon_directory", lambda: DIRECTORY)
+    monkeypatch.setattr(people_api, "_metroon_directory", lambda: DIRECTORY)
     client = TestClient(main.app)
     client.__enter__()
     client.post("/api/login", json={"username": user})

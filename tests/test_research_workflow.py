@@ -7,6 +7,7 @@ task must belong to an investigation. Run with:
 from fastapi.testclient import TestClient
 
 from app import config, main
+from app.domain import scope_admin
 
 
 def _research_project(name="Research lab"):
@@ -142,7 +143,7 @@ def test_projects_from_before_the_workflow_move_into_it_once():
         cfg.pop("workflow")
         config._write_project_config(slug, cfg)
 
-        assert slug in main._migrate_projects_to_research()
+        assert slug in scope_admin._migrate_projects_to_research()
         items = {i["id"]: i for i in client.get(f"/api/projects/{slug}/items").json()}
         assert items[parent]["kind"] == items[child]["kind"] == "investigation"
         # the statuses they already used are now the Investigations board's
@@ -152,7 +153,7 @@ def test_projects_from_before_the_workflow_move_into_it_once():
 
         # turning it off afterwards is remembered — no second migration
         client.put(f"/api/projects/{slug}/workflow", json={"research": False})
-        assert slug not in main._migrate_projects_to_research()
+        assert slug not in scope_admin._migrate_projects_to_research()
         assert not config.is_research_project(slug)
 
 
@@ -161,7 +162,7 @@ def test_personal_projects_are_left_alone():
     with client:
         client.post("/api/login", json={"username": "rita"})
         slug = client.get("/api/me/personal-project").json()["slug"]
-        assert slug not in main._migrate_projects_to_research()
+        assert slug not in scope_admin._migrate_projects_to_research()
         assert not config.is_research_project(slug)
 
 
@@ -173,4 +174,4 @@ def test_new_projects_start_with_the_research_workflow():
         cfg = client.get(f"/api/projects/{slug}/config").json()
         assert cfg["research"] is True
         assert cfg["kinds"]["investigation"]["statuses"] == config.DEFAULT_KIND_STATUSES["investigation"]
-        assert slug not in main._migrate_projects_to_research()  # nothing left to migrate
+        assert slug not in scope_admin._migrate_projects_to_research()  # nothing left to migrate
