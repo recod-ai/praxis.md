@@ -9,7 +9,7 @@ the change:
 import os
 from pathlib import Path
 
-from fastapi.routing import APIRoute
+from starlette.routing import Mount
 
 from app import main
 
@@ -17,13 +17,12 @@ SNAPSHOT = Path(__file__).with_name("routes.snapshot")
 
 
 def _routes() -> list[str]:
-    lines = set()
-    for route in main.app.routes:
-        if isinstance(route, APIRoute):
-            for method in route.methods:
-                lines.add(f"{method} {route.path}")
-        else:
-            lines.add(f"MOUNT {route.path}")
+    # The OpenAPI schema lists every API route, including those of included
+    # routers, through a public interface; mounts (the static site) are added.
+    lines = {
+        f"{method.upper()} {path}" for path, ops in main.app.openapi()["paths"].items() for method in ops
+    }
+    lines.update(f"MOUNT {r.path}" for r in main.app.routes if isinstance(r, Mount))
     return sorted(lines)
 
 

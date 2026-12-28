@@ -1,7 +1,7 @@
 DELETE /api/knowledge-bases/{slug}
 DELETE /api/knowledge-bases/{slug}/attachments/{filename}
 DELETE /api/knowledge-bases/{slug}/attachments/{filename}/highlights/{highlight_id}
-DELETE /api/knowledge-bases/{slug}/folders/{folder_path:path}
+DELETE /api/knowledge-bases/{slug}/folders/{folder_path}
 DELETE /api/knowledge-bases/{slug}/items/{item_id}
 DELETE /api/knowledge-bases/{slug}/members/{username}
 DELETE /api/knowledge-bases/{slug}/submodule-entries
@@ -10,7 +10,7 @@ DELETE /api/me/requests/{request_id}
 DELETE /api/projects/{slug}
 DELETE /api/projects/{slug}/attachments/{filename}
 DELETE /api/projects/{slug}/attachments/{filename}/highlights/{highlight_id}
-DELETE /api/projects/{slug}/folders/{folder_path:path}
+DELETE /api/projects/{slug}/folders/{folder_path}
 DELETE /api/projects/{slug}/items/{item_id}
 DELETE /api/projects/{slug}/members/{username}
 DELETE /api/projects/{slug}/submodule-entries
@@ -62,10 +62,6 @@ GET /api/users
 GET /auth/oidc/callback
 GET /auth/oidc/login
 MOUNT 
-MOUNT /docs
-MOUNT /docs/oauth2-redirect
-MOUNT /openapi.json
-MOUNT /redoc
 POST /api/internal/profile-sync
 POST /api/knowledge-bases
 POST /api/knowledge-bases/{slug}/archive
@@ -74,7 +70,7 @@ POST /api/knowledge-bases/{slug}/attachments/{filename}/highlights
 POST /api/knowledge-bases/{slug}/attachments/{filename}/reading
 POST /api/knowledge-bases/{slug}/attachments/{filename}/reading/lookup
 POST /api/knowledge-bases/{slug}/folders
-POST /api/knowledge-bases/{slug}/folders/{folder_path:path}/submodule
+POST /api/knowledge-bases/{slug}/folders/{folder_path}/submodule
 POST /api/knowledge-bases/{slug}/items
 POST /api/knowledge-bases/{slug}/items/{item_id}/history/{sha}/restore
 POST /api/knowledge-bases/{slug}/items/{item_id}/presence
@@ -96,7 +92,7 @@ POST /api/projects/{slug}/attachments/{filename}/reading
 POST /api/projects/{slug}/attachments/{filename}/reading/lookup
 POST /api/projects/{slug}/encrypt
 POST /api/projects/{slug}/folders
-POST /api/projects/{slug}/folders/{folder_path:path}/submodule
+POST /api/projects/{slug}/folders/{folder_path}/submodule
 POST /api/projects/{slug}/items
 POST /api/projects/{slug}/items/{item_id}/history/{sha}/restore
 POST /api/projects/{slug}/items/{item_id}/presence
@@ -113,8 +109,8 @@ PUT /api/knowledge-bases/{slug}/attachments/{filename}/highlights/{highlight_id}
 PUT /api/knowledge-bases/{slug}/attachments/{filename}/reading/bibtex
 PUT /api/knowledge-bases/{slug}/attachments/{filename}/reading/reference
 PUT /api/knowledge-bases/{slug}/config
-PUT /api/knowledge-bases/{slug}/folders/{folder_path:path}/name
-PUT /api/knowledge-bases/{slug}/folders/{folder_path:path}/settings
+PUT /api/knowledge-bases/{slug}/folders/{folder_path}/name
+PUT /api/knowledge-bases/{slug}/folders/{folder_path}/settings
 PUT /api/knowledge-bases/{slug}/items/{item_id}
 PUT /api/knowledge-bases/{slug}/items/{item_id}/filename
 PUT /api/knowledge-bases/{slug}/items/{item_id}/folder
@@ -127,8 +123,8 @@ PUT /api/projects/{slug}/attachments/{filename}/highlights/{highlight_id}
 PUT /api/projects/{slug}/attachments/{filename}/reading/bibtex
 PUT /api/projects/{slug}/attachments/{filename}/reading/reference
 PUT /api/projects/{slug}/config
-PUT /api/projects/{slug}/folders/{folder_path:path}/name
-PUT /api/projects/{slug}/folders/{folder_path:path}/settings
+PUT /api/projects/{slug}/folders/{folder_path}/name
+PUT /api/projects/{slug}/folders/{folder_path}/settings
 PUT /api/projects/{slug}/items/{item_id}
 PUT /api/projects/{slug}/items/{item_id}/filename
 PUT /api/projects/{slug}/items/{item_id}/folder
