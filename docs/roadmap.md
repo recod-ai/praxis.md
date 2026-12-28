@@ -5,12 +5,13 @@ Decided: keep the current system and improve it in place. No rewrite. The behavi
 by id (S = security, D = data integrity, C = contract, P = people/membership).
 
 Phases run in order: 0 safety net, 1 security, 2 restructure, 3 project organization, 4 visual,
-5 handwriting, 6 data model. Each phase ends with its tests green and a deploy. Estimates are in working sessions
+5 handwriting, 6 data model. Exception decided on 2026-12-27: Phase 2 (restructure) runs before Phase 1, so
+the security fixes land in the new modules; the contract tests of Phase 0 protect both. Each phase ends with its tests green and a deploy. Estimates are in working sessions
 (one session ≈ one focused afternoon with Claude Code).
 
 ## Phase 0: safety net (1 session)
 
-- [ ] Push the pending commits: praxis.md (27), metroon (6), agorae (6).
+- [x] Push the pending commits: praxis.md (27), metroon (6), agorae (6).
 - [x] First commit in agorae-android (local; the repo has no remote yet).
 - [x] Contract tests for the routes the next phases touch: [tests/test_contract_phase1.py](../tests/test_contract_phase1.py).
   Plain tests pin what must keep working; `xfail(strict=True)` tests state the intended behavior for each
